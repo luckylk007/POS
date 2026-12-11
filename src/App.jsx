@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
+  LayoutDashboard,
   ShoppingBag,
   Package,
   BookOpen,
@@ -13,11 +14,16 @@ import {
   UserCircle2,
   ShieldCheck,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Menu,
+  Plus,
 } from 'lucide-react';
 import { db } from './db/db';
 import { AppProvider, useApp } from './context/AppContext';
 import ToastContainer from './components/common/ToastContainer';
 import FirstTimeSetup from './components/common/FirstTimeSetup';
+import DashboardView from './components/dashboard/DashboardView';
 import PosBillingView from './components/pos/PosBillingView';
 import InventoryView from './components/catalog/InventoryView';
 import KhataLedgerView from './components/khata/KhataLedgerView';
@@ -40,6 +46,11 @@ function MainShell() {
     addToast,
   } = useApp();
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem('omnipos_sidebar_collapsed') === 'true'
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   const [switchModalOpen, setSwitchModalOpen] = useState(false);
   const [targetUser, setTargetUser] = useState(null);
   const [pinInput, setPinInput] = useState('');
@@ -55,6 +66,14 @@ function MainShell() {
       return Number(v.stock) <= th;
     }).length;
   }, [variants, products]);
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem('omnipos_sidebar_collapsed', String(next));
+      return next;
+    });
+  };
 
   if (!ready) {
     return (
@@ -81,14 +100,63 @@ function MainShell() {
   }
 
   const navItems = [
-    { id: 'pos', label: 'POS Billing', icon: ShoppingBag },
-    { id: 'inventory', label: 'Catalog & Stock', icon: Package, badge: lowStockCount },
-    { id: 'khata', label: 'Khata & CRM', icon: BookOpen },
-    { id: 'purchases', label: 'Purchases / PO', icon: Truck },
-    { id: 'eod', label: 'EOD Cash', icon: Calculator },
-    { id: 'reports', label: 'Reports', icon: BarChart3 },
-    { id: 'settings', label: 'Settings & Sync', icon: Settings },
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      subtitle: 'Store overview, today’s sales & quick shortcuts',
+      icon: LayoutDashboard,
+    },
+    {
+      id: 'pos',
+      label: 'POS Billing',
+      subtitle: 'Fast checkout · Shortcuts: F2 Search · F4 Hold · F8 Pay',
+      icon: ShoppingBag,
+    },
+    {
+      id: 'inventory',
+      label: 'Catalog & Stock',
+      subtitle: 'Products, variants, UoM, FEFO batches, serials & barcodes',
+      icon: Package,
+      badge: lowStockCount,
+    },
+    {
+      id: 'khata',
+      label: 'Khata & CRM',
+      subtitle: 'Customer Udhaar, supplier payables & WhatsApp reminders',
+      icon: BookOpen,
+    },
+    {
+      id: 'purchases',
+      label: 'Purchases / PO',
+      subtitle: 'Receive supplier stock & restock low-stock items',
+      icon: Truck,
+    },
+    {
+      id: 'eod',
+      label: 'EOD Cash',
+      subtitle: 'Daily cash drawer reconciliation & petty expenses',
+      icon: Calculator,
+    },
+    {
+      id: 'reports',
+      label: 'Reports',
+      subtitle: 'Sales, profit margins, dead stock, low stock & GST CSV exports',
+      icon: BarChart3,
+    },
+    {
+      id: 'settings',
+      label: 'Settings & Sync',
+      subtitle: 'Store profile, RBAC PINs, local backups & Google Drive sync',
+      icon: Settings,
+    },
   ];
+
+  const currentNav = navItems.find((n) => n.id === activeTab) || navItems[0];
+
+  const handleNavClick = (id) => {
+    setActiveTab(id);
+    setMobileMenuOpen(false);
+  };
 
   const handleUserPick = (u) => {
     if (u.id === activeUser?.id) {
@@ -112,87 +180,236 @@ function MainShell() {
     }
   };
 
-  return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-100">
-      {/* Top Bar */}
-      <header className="no-print flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950 px-4 py-2.5 text-white">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600 font-extrabold text-sm shadow-sm">
+  const renderSidebarContent = (isCollapsed = false, isMobile = false) => (
+    <div className="flex h-full flex-col bg-slate-950 text-slate-200 select-none">
+      {/* Brand Header */}
+      <div
+        className={`flex h-14 shrink-0 items-center border-b border-slate-800/80 px-3 ${
+          isCollapsed ? 'justify-center' : 'justify-between'
+        }`}
+      >
+        <button
+          onClick={() => handleNavClick('dashboard')}
+          className="flex items-center gap-2.5 text-left min-w-0"
+          title={settings.storeName}
+        >
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 font-extrabold text-sm text-white shadow-sm">
             OP
           </div>
-          <div className="hidden sm:block">
-            <div className="text-sm font-bold leading-tight">{settings.storeName}</div>
-            <div className="text-[10px] text-slate-400">Category-Agnostic Offline POS PWA</div>
-          </div>
-        </div>
+          {!isCollapsed && (
+            <div className="min-w-0">
+              <div className="truncate text-sm font-bold text-white leading-tight">
+                {settings.storeName}
+              </div>
+              <div className="text-[10px] text-slate-400">Universal Offline POS</div>
+            </div>
+          )}
+        </button>
 
-        {/* Navigation Tabs */}
-        <nav className="flex items-center gap-1 overflow-x-auto px-2">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span className="hidden md:inline">{item.label}</span>
-                {item.badge > 0 && (
-                  <span className="ml-0.5 rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-extrabold text-slate-950">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Status & User Switcher */}
-        <div className="flex items-center gap-2">
-          <span
-            className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-              isOnline
-                ? 'bg-emerald-500/15 text-emerald-300'
-                : 'bg-amber-500/20 text-amber-300'
-            }`}
-            title={isOnline ? 'Online (Cloud Sync Ready)' : 'Offline Mode (Local IndexedDB Active)'}
-          >
-            {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-            {isOnline ? 'Online' : 'Offline'}
-          </span>
-
+        {isMobile ? (
           <button
-            onClick={() => {
-              setTargetUser(null);
-              setSwitchModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
-            <UserCircle2 className="h-4 w-4 text-indigo-400" />
-            <span className="max-w-[110px] truncate">{activeUser?.name || 'Operator'}</span>
-            <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[10px] uppercase text-indigo-200">
-              {activeUser?.role}
-            </span>
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
+          !isCollapsed && (
+            <button
+              onClick={toggleSidebar}
+              title="Collapse Sidebar"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white transition"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )
+        )}
+      </div>
+
+      {/* Expand button when collapsed */}
+      {!isMobile && isCollapsed && (
+        <div className="flex justify-center pt-2.5">
+          <button
+            onClick={toggleSidebar}
+            title="Expand Sidebar"
+            className="rounded-xl p-2 text-slate-400 hover:bg-slate-800 hover:text-white transition"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
           </button>
         </div>
-      </header>
+      )}
 
-      {/* Main Content */}
-      <main className="no-print flex-1 overflow-hidden p-3 sm:p-4">
-        {activeTab === 'pos' && <PosBillingView />}
-        {activeTab === 'inventory' && <InventoryView />}
-        {activeTab === 'khata' && <KhataLedgerView />}
-        {activeTab === 'purchases' && <PurchasesView />}
-        {activeTab === 'eod' && <EodRegisterView />}
-        {activeTab === 'reports' && <ReportsView />}
-        {activeTab === 'settings' && <SettingsView />}
-      </main>
+      {/* Navigation Links */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-1">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => handleNavClick(item.id)}
+              title={isCollapsed ? item.label : undefined}
+              className={`group relative flex w-full items-center rounded-xl transition ${
+                isCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5'
+              } ${
+                active
+                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-950/50'
+                  : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+              }`}
+            >
+              <Icon className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-white' : 'text-slate-400 group-hover:text-white'}`} />
+              {!isCollapsed && (
+                <span className="flex-1 truncate text-left text-xs font-semibold">
+                  {item.label}
+                </span>
+              )}
+              {item.badge > 0 && (
+                <span
+                  className={`${
+                    isCollapsed
+                      ? 'absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400'
+                      : 'rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950'
+                  }`}
+                >
+                  {!isCollapsed && item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Bottom Operator & Status Footer */}
+      <div className="shrink-0 border-t border-slate-800/80 p-2.5 space-y-2">
+        <button
+          onClick={() => {
+            setTargetUser(null);
+            setSwitchModalOpen(true);
+            setMobileMenuOpen(false);
+          }}
+          title={isCollapsed ? `${activeUser?.name} (${activeUser?.role})` : 'Switch Staff Operator'}
+          className={`flex w-full items-center rounded-xl bg-slate-900 hover:bg-slate-800 transition ${
+            isCollapsed ? 'justify-center p-2' : 'gap-2.5 px-3 py-2'
+          }`}
+        >
+          <UserCircle2 className="h-5 w-5 shrink-0 text-indigo-400" />
+          {!isCollapsed && (
+            <div className="min-w-0 flex-1 text-left">
+              <div className="truncate text-xs font-bold text-slate-100">
+                {activeUser?.name || 'Operator'}
+              </div>
+              <div className="text-[10px] uppercase tracking-wider text-indigo-300">
+                {activeUser?.role} • Switch
+              </div>
+            </div>
+          )}
+        </button>
+
+        <div
+          className={`flex items-center rounded-xl px-2.5 py-1.5 text-[11px] font-semibold ${
+            isCollapsed ? 'justify-center' : 'justify-between'
+          } ${
+            isOnline ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+          }`}
+          title={isOnline ? 'Online (Cloud Sync Ready)' : 'Offline Mode (Local IndexedDB Active)'}
+        >
+          <div className="flex items-center gap-1.5">
+            {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+            {!isCollapsed && <span>{isOnline ? 'Online Ready' : 'Offline Mode'}</span>}
+          </div>
+          {!isCollapsed && (
+            <span
+              className={`h-2 w-2 rounded-full ${isOnline ? 'bg-emerald-400' : 'bg-amber-400'}`}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-slate-100">
+      {/* Desktop Collapsible Left Sidebar */}
+      <aside
+        className={`no-print hidden lg:flex shrink-0 flex-col border-r border-slate-800 transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-60'
+        }`}
+      >
+        {renderSidebarContent(sidebarCollapsed, false)}
+      </aside>
+
+      {/* Mobile Slide-Over Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 flex w-64 flex-col shadow-2xl">
+            {renderSidebarContent(false, true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {/* Clean Slim Top Bar */}
+        <header className="no-print flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-xl p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
+              title="Open Menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm sm:text-base font-extrabold text-slate-900">
+                {currentNav.label}
+              </h1>
+              <p className="hidden sm:block truncate text-[11px] text-slate-500">
+                {currentNav.subtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {activeTab !== 'pos' && (
+              <button
+                onClick={() => setActiveTab('pos')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 transition"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Bill
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setTargetUser(null);
+                setSwitchModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <UserCircle2 className="h-4 w-4 text-indigo-600" />
+              <span className="hidden sm:inline max-w-[100px] truncate">{activeUser?.name}</span>
+              <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-700">
+                {activeUser?.role}
+              </span>
+            </button>
+          </div>
+        </header>
+
+        {/* Active Page Content */}
+        <main className="no-print flex-1 overflow-hidden p-3 sm:p-4">
+          {activeTab === 'dashboard' && <DashboardView />}
+          {activeTab === 'pos' && <PosBillingView />}
+          {activeTab === 'inventory' && <InventoryView />}
+          {activeTab === 'khata' && <KhataLedgerView />}
+          {activeTab === 'purchases' && <PurchasesView />}
+          {activeTab === 'eod' && <EodRegisterView />}
+          {activeTab === 'reports' && <ReportsView />}
+          {activeTab === 'settings' && <SettingsView />}
+        </main>
+      </div>
 
       <ToastContainer />
 

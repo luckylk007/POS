@@ -12,7 +12,7 @@ export function AppProvider({ children }) {
   const [activeUser, setActiveUser] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const [activeTab, setActiveTab] = useState('pos');
+  const [activeTab, setActiveTab] = useState('dashboard');
 
   const settings = useLiveQuery(async () => {
     return getAllSettings();
