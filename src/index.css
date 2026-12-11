@@ -1,10 +1,31 @@
 @import "tailwindcss";
 
+@theme {
+  --color-indigo-50: #F4F2FC;
+  --color-indigo-100: #DBD3F5;
+  --color-indigo-200: #C8BCEE;
+  --color-indigo-300: #B2A6E2;
+  --color-indigo-400: #9C92D1;
+  --color-indigo-500: #877FC1;
+  --color-indigo-600: #877FC1;
+  --color-indigo-700: #6F66AD;
+  --color-indigo-800: #564E8E;
+  --color-indigo-900: #222026;
+  --color-slate-50: #F8F8FC;
+  --color-slate-100: #F5F6FA;
+  --color-slate-200: #ECECEF;
+  --color-slate-900: #222026;
+  --color-slate-950: #222026;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: #F5F6FA;
+    color: #222026;
   }
 
   input[type="number"]::-webkit-inner-spin-button,
@@ -15,6 +36,37 @@
   button:not(:disabled):active {
     transform: scale(0.985);
   }
+}
+
+/* Reference Theme Patterns & Gradients */
+.bg-hatched-lavender {
+  background-color: #F3F1FB;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(135, 127, 193, 0.24) 0px,
+    rgba(135, 127, 193, 0.24) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.bg-hatched-dark {
+  background-color: rgba(255, 255, 255, 0.06);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.34) 0px,
+    rgba(255, 255, 255, 0.34) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.card-gradient-revenue {
+  background: linear-gradient(135deg, #6E72B6 0%, #9E95C7 52%, #E3C8BE 100%);
+}
+
+.card-gradient-orders {
+  background: linear-gradient(135deg, #FCF8F4 0%, #F4E2D3 100%);
 }
 
 /* Smooth Motion Keyframes */
