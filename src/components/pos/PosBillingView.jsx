@@ -552,7 +552,7 @@ export default function PosBillingView() {
                 <button
                   key={variant.id}
                   onClick={() => addVariantToCart(product, variant)}
-                  className={`group flex flex-col justify-between rounded-2xl border p-3 text-left transition hover:shadow-md ${
+                  className={`group flex flex-col justify-between rounded-2xl border p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md ${
                     isHighlighted
                       ? 'border-indigo-500 ring-2 ring-indigo-200 bg-indigo-50/40'
                       : 'border-slate-200 bg-white hover:border-indigo-300'
@@ -678,7 +678,7 @@ export default function PosBillingView() {
             </div>
           ) : (
             totals.items.map((item, idx) => (
-              <div key={item.lineId || idx} className="p-2.5 space-y-2">
+              <div key={item.lineId || idx} className="animate-item-in p-2.5 space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-slate-900 truncate">{item.name}</div>
@@ -896,7 +896,7 @@ export default function PosBillingView() {
 
       {/* Quick Custom Item Modal */}
       {customItemOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -934,7 +934,7 @@ export default function PosBillingView() {
               });
               setCustomItemOpen(false);
             }}
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+            className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900">Quick Custom Item</h3>
@@ -1136,10 +1136,10 @@ export default function PosBillingView() {
 
       {/* Split Payment Checkout Modal */}
       {checkoutOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleCheckoutSubmit}
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+            className="animate-modal-pop w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>

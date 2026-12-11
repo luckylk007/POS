@@ -11,6 +11,108 @@
   input[type="number"]::-webkit-outer-spin-button {
     opacity: 0.7;
   }
+
+  button:not(:disabled):active {
+    transform: scale(0.985);
+  }
+}
+
+/* Smooth Motion Keyframes */
+@keyframes omniposPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes omniposModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes omniposBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes omniposDrawerLeft {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes omniposToastIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes omniposItemIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-page-enter {
+  animation: omniposPageEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-pop {
+  animation: omniposModalPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-backdrop {
+  animation: omniposBackdropFade 180ms ease-out both;
+}
+
+.animate-drawer-left {
+  animation: omniposDrawerLeft 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-toast-in {
+  animation: omniposToastIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-item-in {
+  animation: omniposItemIn 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-enter,
+  .animate-modal-pop,
+  .animate-backdrop,
+  .animate-drawer-left,
+  .animate-toast-in,
+  .animate-item-in {
+    animation: none !important;
+  }
 }
 
 /* Custom scrollbar for POS panels */

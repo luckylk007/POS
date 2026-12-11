@@ -57,8 +57,8 @@ export default function BarcodeScannerModal({ isOpen, onClose, onScan, title = '
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+    <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+      <div className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2 font-semibold text-slate-800">
             <Camera className="h-5 w-5 text-indigo-600" />

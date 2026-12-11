@@ -31,7 +31,7 @@ export default function ToastContainer() {
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-4 py-3 shadow-lg transition-all ${styles}`}
+            className={`animate-toast-in pointer-events-auto flex items-start gap-2.5 rounded-xl border px-4 py-3 shadow-lg transition-all ${styles}`}
           >
             <Icon className="mt-0.5 h-4 w-4 shrink-0" />
             <p className="flex-1 text-sm font-medium">{t.message}</p>

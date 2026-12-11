@@ -331,7 +331,7 @@ function MainShell() {
     <div className="flex h-screen overflow-hidden bg-slate-100">
       {/* Desktop Collapsible Left Sidebar */}
       <aside
-        className={`no-print hidden lg:flex shrink-0 flex-col border-r border-slate-800 transition-all duration-200 ${
+        className={`no-print hidden lg:flex shrink-0 flex-col border-r border-slate-800 transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           sidebarCollapsed ? 'w-[72px]' : 'w-60'
         }`}
       >
@@ -342,10 +342,10 @@ function MainShell() {
       {mobileMenuOpen && (
         <div className="no-print fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
+            className="animate-backdrop fixed inset-0 bg-slate-900/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex w-64 flex-col shadow-2xl">
+          <aside className="animate-drawer-left relative z-10 flex w-64 flex-col shadow-2xl">
             {renderSidebarContent(false, true)}
           </aside>
         </div>
@@ -400,14 +400,16 @@ function MainShell() {
 
         {/* Active Page Content */}
         <main className="no-print flex-1 overflow-hidden p-3 sm:p-4">
-          {activeTab === 'dashboard' && <DashboardView />}
-          {activeTab === 'pos' && <PosBillingView />}
-          {activeTab === 'inventory' && <InventoryView />}
-          {activeTab === 'khata' && <KhataLedgerView />}
-          {activeTab === 'purchases' && <PurchasesView />}
-          {activeTab === 'eod' && <EodRegisterView />}
-          {activeTab === 'reports' && <ReportsView />}
-          {activeTab === 'settings' && <SettingsView />}
+          <div key={activeTab} className="h-full animate-page-enter">
+            {activeTab === 'dashboard' && <DashboardView />}
+            {activeTab === 'pos' && <PosBillingView />}
+            {activeTab === 'inventory' && <InventoryView />}
+            {activeTab === 'khata' && <KhataLedgerView />}
+            {activeTab === 'purchases' && <PurchasesView />}
+            {activeTab === 'eod' && <EodRegisterView />}
+            {activeTab === 'reports' && <ReportsView />}
+            {activeTab === 'settings' && <SettingsView />}
+          </div>
         </main>
       </div>
 
@@ -415,8 +417,8 @@ function MainShell() {
 
       {/* Switch Operator / PIN Modal */}
       {switchModalOpen && (
-        <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+        <div className="animate-backdrop no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="animate-modal-pop w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900">
                 <ShieldCheck className="h-5 w-5 text-indigo-600" />

@@ -153,7 +153,7 @@ export default function DashboardView() {
 
       {/* 4 Key Metric Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Today's Sales</span>
             <div className="rounded-xl bg-indigo-50 p-2 text-indigo-600">
@@ -170,7 +170,7 @@ export default function DashboardView() {
 
         <button
           onClick={() => setActiveTab('eod')}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-indigo-300"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Cash Register (EOD)</span>
@@ -194,7 +194,7 @@ export default function DashboardView() {
 
         <button
           onClick={() => setActiveTab('khata')}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-indigo-300"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Khata Balances</span>
@@ -212,7 +212,7 @@ export default function DashboardView() {
 
         <button
           onClick={() => setActiveTab('inventory')}
-          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-indigo-300"
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">Catalog & Alerts</span>
@@ -258,7 +258,7 @@ export default function DashboardView() {
                   <div className="w-full max-w-[40px] flex-1 flex items-end">
                     <div
                       style={{ height: `${d.total > 0 ? pct : 6}%` }}
-                      className={`w-full rounded-t-lg transition-all ${
+                      className={`w-full rounded-t-lg transition-all duration-500 ease-out ${
                         d.dateStr === today
                           ? 'bg-indigo-600'
                           : d.total > 0
