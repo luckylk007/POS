@@ -1,0 +1,483 @@
+import React, { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Truck, Plus, AlertTriangle, Trash2, CheckCircle2 } from 'lucide-react';
+import { db } from '../../db/db';
+import { useApp } from '../../context/AppContext';
+import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import { round2 } from '../../utils/posCalculations';
+import { receivePurchaseOrder } from '../../services/inventoryService';
+
+export default function PurchasesView() {
+  const { activeUser, settings, addToast } = useApp();
+  const [tab, setTab] = useState('new'); // 'new' | 'history'
+
+  const [supplierId, setSupplierId] = useState('');
+  const [invoiceRef, setInvoiceRef] = useState('');
+  const [paidAmount, setPaidAmount] = useState('');
+  const [paymentMode, setPaymentMode] = useState('Cash');
+  const [poItems, setPoItems] = useState([]);
+  const [saving, setSaving] = useState(false);
+
+  const products = useLiveQuery(() => db.products.toArray(), [], []);
+  const variants = useLiveQuery(() => db.variants.toArray(), [], []);
+  const suppliers = useLiveQuery(() => db.suppliers.toArray(), [], []);
+  const purchases = useLiveQuery(
+    () => db.purchases.orderBy('createdAt').reverse().limit(100).toArray(),
+    [],
+    []
+  );
+
+  const productMap = useMemo(() => {
+    const m = new Map();
+    for (const p of products) m.set(p.id, p);
+    return m;
+  }, [products]);
+
+  const lowStockVariants = useMemo(() => {
+    return variants.filter((v) => {
+      const p = productMap.get(v.productId);
+      const threshold = Number(v.minStockThreshold ?? p?.minStockThreshold ?? 5);
+      return Number(v.stock) <= threshold;
+    });
+  }, [variants, productMap]);
+
+  const addVariantToPo = (variantId) => {
+    const v = variants.find((x) => x.id === variantId);
+    if (!v) return;
+    const p = productMap.get(v.productId);
+    if (!p) return;
+
+    const defaultPurchUnit =
+      (p.uomConversions || []).find((u) => u.isDefaultPurchase) ||
+      (p.uomConversions || [])[0] || { unit: p.baseUnit, factor: 1 };
+
+    const costPerUnit = round2(Number(v.costPrice || 0) * Number(defaultPurchUnit.factor || 1));
+
+    setPoItems((prev) => [
+      ...prev,
+      {
+        productId: p.id,
+        variantId: v.id,
+        name: p.name,
+        variantName: v.variantName,
+        baseUnit: p.baseUnit,
+        uomConversions: p.uomConversions?.length
+          ? p.uomConversions
+          : [{ unit: p.baseUnit, factor: 1 }],
+        qty: 1,
+        unit: defaultPurchUnit.unit,
+        uomFactor: defaultPurchUnit.factor,
+        costPricePerUnit: costPerUnit,
+        lineTotal: costPerUnit,
+        trackBatchExpiry: Boolean(p.trackBatchExpiry),
+        trackSerial: Boolean(p.trackSerial),
+        batchNumber: '',
+        expiryDate: '',
+        serialsRaw: '',
+      },
+    ]);
+  };
+
+  const loadLowStockIntoPo = () => {
+    if (lowStockVariants.length === 0) {
+      addToast('No low-stock items right now!', 'info');
+      return;
+    }
+    for (const v of lowStockVariants) {
+      if (!poItems.some((it) => it.variantId === v.id)) {
+        addVariantToPo(v.id);
+      }
+    }
+    addToast(`Added ${lowStockVariants.length} low-stock item(s) to PO.`, 'success');
+  };
+
+  const totalAmount = round2(poItems.reduce((s, it) => s + Number(it.lineTotal || 0), 0));
+  const sym = settings.currencySymbol || '₹';
+
+  const handleReceivePo = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const sup = suppliers.find((s) => s.id === supplierId);
+      const preparedItems = poItems.map((it) => ({
+        ...it,
+        baseQtyAdded: round2(Number(it.qty) * Number(it.uomFactor || 1)),
+        serialNumbers: it.trackSerial
+          ? (it.serialsRaw || '')
+              .split(/[\n,]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : [],
+      }));
+
+      const po = await receivePurchaseOrder({
+        supplierId: sup?.id || '',
+        supplierName: sup?.name || 'Direct / Cash Supplier',
+        invoiceRef,
+        items: preparedItems,
+        paidAmount: paidAmount === '' ? totalAmount : Number(paidAmount),
+        paymentMode,
+        poPrefix: settings.poPrefix || 'PO',
+        user: activeUser,
+      });
+
+      addToast(`Purchase ${po.poNumber} received and stock updated!`, 'success');
+      setPoItems([]);
+      setInvoiceRef('');
+      setPaidAmount('');
+      setTab('history');
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setTab('new')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'new' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            <Plus className="h-4 w-4" /> New Purchase Inward / PO
+          </button>
+          <button
+            onClick={() => setTab('history')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold ${
+              tab === 'history' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
+            }`}
+          >
+            <Truck className="h-4 w-4" /> Purchase History ({purchases.length})
+          </button>
+        </div>
+
+        {tab === 'new' && (
+          <button
+            type="button"
+            onClick={loadLowStockIntoPo}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+          >
+            <AlertTriangle className="h-4 w-4" /> Auto-Fill Low Stock ({lowStockVariants.length})
+          </button>
+        )}
+      </div>
+
+      {tab === 'new' ? (
+        <form onSubmit={handleReceivePo} className="flex flex-1 flex-col gap-4 overflow-hidden">
+          <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-4">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Supplier</label>
+              <select
+                value={supplierId}
+                onChange={(e) => setSupplierId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">Direct / Cash Purchase</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Supplier Invoice #
+              </label>
+              <input
+                type="text"
+                value={invoiceRef}
+                onChange={(e) => setInvoiceRef(e.target.value)}
+                placeholder="e.g., SUP-2026-881"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                Add Product / Variant to Inward
+              </label>
+              <select
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) addVariantToPo(e.target.value);
+                }}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              >
+                <option value="">-- Select product variant to add --</option>
+                {variants.map((v) => {
+                  const p = productMap.get(v.productId);
+                  return (
+                    <option key={v.id} value={v.id}>
+                      {p?.name} ({v.variantName}) — Stock: {v.stock} {p?.baseUnit}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+            {poItems.length === 0 ? (
+              <div className="py-12 text-center text-sm text-slate-400">
+                Select products above or click "Auto-Fill Low Stock" to build a Purchase Order.
+              </div>
+            ) : (
+              poItems.map((it, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="font-bold text-slate-900">{it.name}</span>{' '}
+                      <span className="text-slate-500">({it.variantName})</span>
+                      <span className="ml-2 rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        Adds +{round2(Number(it.qty) * Number(it.uomFactor || 1))} {it.baseUnit}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPoItems((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-rose-500 hover:text-rose-700"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">Qty</label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0.001"
+                        value={it.qty}
+                        onChange={(e) => {
+                          const qty = Number(e.target.value);
+                          setPoItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? {
+                                    ...row,
+                                    qty,
+                                    lineTotal: round2(qty * Number(row.costPricePerUnit)),
+                                  }
+                                : row
+                            )
+                          );
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">Purchase Unit</label>
+                      <select
+                        value={it.unit}
+                        onChange={(e) => {
+                          const conv = it.uomConversions.find((u) => u.unit === e.target.value);
+                          if (!conv) return;
+                          setPoItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? { ...row, unit: conv.unit, uomFactor: conv.factor }
+                                : row
+                            )
+                          );
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      >
+                        {it.uomConversions.map((u) => (
+                          <option key={u.unit} value={u.unit}>
+                            {u.unit} ({u.factor} {it.baseUnit})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">
+                        Cost / {it.unit} ({sym})
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={it.costPricePerUnit}
+                        onChange={(e) => {
+                          const cost = Number(e.target.value);
+                          setPoItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? {
+                                    ...row,
+                                    costPricePerUnit: cost,
+                                    lineTotal: round2(Number(row.qty) * cost),
+                                  }
+                                : row
+                            )
+                          );
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">Line Total</label>
+                      <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 font-bold">
+                        {formatCurrency(it.lineTotal, sym)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {it.trackBatchExpiry && (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold">Batch Number</label>
+                        <input
+                          type="text"
+                          value={it.batchNumber}
+                          onChange={(e) =>
+                            setPoItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, batchNumber: e.target.value } : row
+                              )
+                            )
+                          }
+                          placeholder="e.g., B-2026-01"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold">Expiry Date</label>
+                        <input
+                          type="date"
+                          value={it.expiryDate}
+                          onChange={(e) =>
+                            setPoItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, expiryDate: e.target.value } : row
+                              )
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {it.trackSerial && (
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold">
+                        Serial / IMEI Numbers (comma or newline separated)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={it.serialsRaw}
+                        onChange={(e) =>
+                          setPoItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, serialsRaw: e.target.value } : row
+                            )
+                          )
+                        }
+                        placeholder="SN-1001, SN-1002"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div>
+                <span className="text-slate-500">PO Total:</span>{' '}
+                <b className="text-base text-slate-900">{formatCurrency(totalAmount, sym)}</b>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-700">Paid Now ({sym}):</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max={totalAmount}
+                  value={paidAmount}
+                  onChange={(e) => setPaidAmount(e.target.value)}
+                  placeholder={String(totalAmount)}
+                  className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-bold"
+                />
+              </div>
+              <select
+                value={paymentMode}
+                onChange={(e) => setPaymentMode(e.target.value)}
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+              >
+                <option value="Cash">Cash</option>
+                <option value="UPI">UPI / Bank</option>
+                <option value="Credit">Supplier Credit</option>
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving || poItems.length === 0}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {saving ? 'Receiving...' : 'Receive Stock & Save PO'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-3">PO Number</th>
+                <th className="px-4 py-3">Date</th>
+                <th className="px-4 py-3">Supplier</th>
+                <th className="px-4 py-3">Items</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3 text-right">Paid</th>
+                <th className="px-4 py-3 text-right">Balance Due</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {purchases.map((po) => (
+                <tr key={po.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 font-mono font-bold text-slate-900">{po.poNumber}</td>
+                  <td className="px-4 py-3 text-slate-500">{formatDateTime(po.createdAt)}</td>
+                  <td className="px-4 py-3">
+                    <div className="font-semibold">{po.supplierName}</div>
+                    {po.invoiceRef && <div className="text-slate-400">Ref: {po.invoiceRef}</div>}
+                  </td>
+                  <td className="px-4 py-3">{po.items?.length || 0} line(s)</td>
+                  <td className="px-4 py-3 text-right font-bold">
+                    {formatCurrency(po.totalAmount, sym)}
+                  </td>
+                  <td className="px-4 py-3 text-right text-emerald-700">
+                    {formatCurrency(po.paidAmount, sym)}
+                  </td>
+                  <td className="px-4 py-3 text-right font-semibold text-rose-600">
+                    {formatCurrency(po.balanceDue, sym)}
+                  </td>
+                </tr>
+              ))}
+              {purchases.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
+                    No purchase orders recorded yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

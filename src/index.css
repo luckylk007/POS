@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    opacity: 0.7;
+  }
+}
+
+/* Custom scrollbar for POS panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Print Styles for Thermal 58mm, 80mm, A4 GST Invoice, and Barcode Labels */
+@media print {
+  @page {
+    margin: 4mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-thermal-58 {
+    width: 54mm !important;
+    max-width: 54mm !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    font-size: 10px !important;
+    line-height: 1.25 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-thermal-80 {
+    width: 74mm !important;
+    max-width: 74mm !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-a4 {
+    width: 100% !important;
+    max-width: 210mm !important;
+    font-size: 12px !important;
+    margin: 0 auto !important;
+    padding: 4mm !important;
+  }
+
+  .barcode-label-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 4mm !important;
+  }
+
+  .barcode-label-card {
+    border: 1px dashed #94a3b8 !important;
+    padding: 2mm !important;
+    break-inside: avoid !important;
+    text-align: center !important;
+  }
+}
+
+.print-only {
+  display: none;
+}
