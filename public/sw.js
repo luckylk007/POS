@@ -1,4 +1,4 @@
-const CACHE_NAME = 'omnipos-cache-v2';
+const CACHE_NAME = 'omnipos-cache-v3';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -21,8 +21,12 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Never intercept Google OAuth / Google Drive API calls or sw.js updates
-  if (url.origin !== self.location.origin || url.pathname === '/sw.js') {
+  // Never intercept external APIs, local PHP /api/ endpoints, or sw.js updates
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname === '/sw.js' ||
+    url.pathname.startsWith('/api/')
+  ) {
     return;
   }
 

@@ -5,10 +5,11 @@ node_modules/
 dist/
 dist-ssr/
 
-# Local env files
+# Local env & server credential files
 .env
 .env.local
 .env.*.local
+public/api/config.php
 
 # Editor & OS files
 .vscode/*

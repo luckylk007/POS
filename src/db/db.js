@@ -71,6 +71,13 @@ export const DEFAULT_SETTINGS = {
   lastDriveBackupAt: '',
   lastDriveBackupStatus: '',
   pendingDriveBackup: false,
+  mysqlEnabled: false,
+  mysqlApiBaseUrl: typeof window !== 'undefined' ? `${window.location.origin}/api` : '/api',
+  mysqlApiKey: '',
+  mysqlAutoSync: false,
+  lastMysqlSyncAt: '',
+  lastMysqlSyncStatus: '',
+  pendingMysqlSync: false,
 };
 
 export async function clearAllDatabaseData() {

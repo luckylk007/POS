@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Store, ShieldCheck, Upload, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { Store, ShieldCheck, Upload, ArrowRight, CheckCircle2, Database, X } from 'lucide-react';
 import { DEFAULT_SETTINGS, db, generateId, saveSettingsBulk } from '../../db/db';
 import { parseAndValidateBackup, restoreBackup } from '../../services/backupService';
+import { pullFromMysql, saveDeviceMysqlCreds } from '../../services/mysqlSyncService';
 import { useApp } from '../../context/AppContext';
 
 export default function FirstTimeSetup({ onComplete }) {
@@ -20,6 +21,38 @@ export default function FirstTimeSetup({ onComplete }) {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [mysqlModalOpen, setMysqlModalOpen] = useState(false);
+  const [mysqlUrl, setMysqlUrl] = useState(`${window.location.origin}/api`);
+  const [mysqlKey, setMysqlKey] = useState('');
+
+  const handleMysqlPullSetup = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      saveDeviceMysqlCreds(mysqlUrl.trim(), mysqlKey.trim(), true);
+      const res = await pullFromMysql({
+        apiBaseUrl: mysqlUrl.trim(),
+        apiKey: mysqlKey.trim(),
+        mode: 'replace',
+      });
+      const users = await db.users.toArray();
+      if (users.length === 0) {
+        setError('Connected to MySQL, but no store users were found in the database yet.');
+        setSaving(false);
+        return;
+      }
+      const admin = users.find((u) => u.role === 'admin' && u.isActive) || users[0];
+      localStorage.setItem('omnipos_active_user_id', admin.id);
+      addToast(`Connected to Hostinger MySQL & loaded ${res.totalRestored} records!`, 'success');
+      setMysqlModalOpen(false);
+      onComplete(admin);
+    } catch (err) {
+      setError(`MySQL sync failed: ${err.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSetupSubmit = async (e) => {
     e.preventDefault();
@@ -139,15 +172,24 @@ export default function FirstTimeSetup({ onComplete }) {
             </div>
           </div>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">
-            <Upload className="h-4 w-4 text-emerald-600" /> Restore Backup (.json)
-            <input
-              type="file"
-              accept=".json,application/json"
-              onChange={handleRestoreUpload}
-              className="hidden"
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMysqlModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+            >
+              <Database className="h-4 w-4 text-indigo-600" /> Connect Hostinger MySQL
+            </button>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100">
+              <Upload className="h-4 w-4 text-emerald-600" /> Restore Backup (.json)
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleRestoreUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
         </div>
 
         {error && (
@@ -322,6 +364,66 @@ export default function FirstTimeSetup({ onComplete }) {
           </div>
         </form>
       </div>
+
+      {mysqlModalOpen && (
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleMysqlPullSetup}
+            className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                <Database className="h-5 w-5 text-indigo-600" />
+                <span>Connect Existing Hostinger MySQL Store</span>
+              </div>
+              <button type="button" onClick={() => setMysqlModalOpen(false)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Pull your existing products, invoices, Khata, and staff accounts from Hostinger MySQL onto this device.
+            </p>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Hostinger API URL</label>
+              <input
+                type="text"
+                required
+                value={mysqlUrl}
+                onChange={(e) => setMysqlUrl(e.target.value)}
+                placeholder="https://yourdomain.com/api"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Sync API Key</label>
+              <input
+                type="password"
+                required
+                value={mysqlKey}
+                onChange={(e) => setMysqlKey(e.target.value)}
+                placeholder="api_key from api/config.php"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMysqlModalOpen(false)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-bold text-white"
+              >
+                {saving ? 'Connecting...' : 'Pull Store & Launch'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

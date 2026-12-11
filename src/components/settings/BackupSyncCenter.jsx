@@ -12,8 +12,10 @@ import {
   Clock,
   CheckCircle2,
   AlertCircle,
+  Database,
+  Server,
 } from 'lucide-react';
-import { setSetting } from '../../db/db';
+import { saveSettingsBulk, setSetting } from '../../db/db';
 import { useApp } from '../../context/AppContext';
 import {
   exportBackupToFile,
@@ -28,6 +30,12 @@ import {
   requestDriveAccessToken,
   uploadBackupToDrive,
 } from '../../services/googleDriveService';
+import {
+  pullFromMysql,
+  pushToMysql,
+  saveDeviceMysqlCreds,
+  testMysqlConnection,
+} from '../../services/mysqlSyncService';
 import { formatDateTime, getTodayDateStr } from '../../utils/formatters';
 
 export default function BackupSyncCenter() {
@@ -42,6 +50,18 @@ export default function BackupSyncCenter() {
   const [driveFiles, setDriveFiles] = useState([]);
   const [driveBusy, setDriveBusy] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+
+  const [mysqlUrlDraft, setMysqlUrlDraft] = useState(
+    settings.mysqlApiBaseUrl || `${window.location.origin}/api`
+  );
+  const [mysqlKeyDraft, setMysqlKeyDraft] = useState(settings.mysqlApiKey || '');
+  const [mysqlBusy, setMysqlBusy] = useState(false);
+  const [mysqlHelpOpen, setMysqlHelpOpen] = useState(false);
+
+  useEffect(() => {
+    setMysqlUrlDraft(settings.mysqlApiBaseUrl || `${window.location.origin}/api`);
+    setMysqlKeyDraft(settings.mysqlApiKey || '');
+  }, [settings.mysqlApiBaseUrl, settings.mysqlApiKey]);
 
   useEffect(() => {
     setClientIdDraft(settings.googleClientId || '');
@@ -175,8 +195,182 @@ export default function BackupSyncCenter() {
     }
   };
 
+  const saveMysqlCreds = async (autoSyncVal = settings.mysqlAutoSync) => {
+    await saveSettingsBulk({
+      mysqlApiBaseUrl: mysqlUrlDraft.trim(),
+      mysqlApiKey: mysqlKeyDraft.trim(),
+      mysqlEnabled: Boolean(mysqlKeyDraft.trim()),
+      mysqlAutoSync: Boolean(autoSyncVal),
+    });
+    saveDeviceMysqlCreds(mysqlUrlDraft.trim(), mysqlKeyDraft.trim(), Boolean(autoSyncVal));
+  };
+
+  const handleMysqlTest = async () => {
+    await saveMysqlCreds();
+    setMysqlBusy(true);
+    try {
+      const res = await testMysqlConnection(mysqlUrlDraft, mysqlKeyDraft);
+      addToast(res.message, res.ok ? 'success' : 'warning', 5000);
+    } catch (err) {
+      addToast(err.message, 'error', 5000);
+    } finally {
+      setMysqlBusy(false);
+    }
+  };
+
+  const handleMysqlPush = async (mode = 'merge') => {
+    await saveMysqlCreds();
+    setMysqlBusy(true);
+    try {
+      const res = await pushToMysql({
+        apiBaseUrl: mysqlUrlDraft,
+        apiKey: mysqlKeyDraft,
+        mode,
+      });
+      if (res.queued) {
+        addToast('Offline: sync queued until internet returns.', 'warning');
+      } else {
+        addToast(`Pushed ${res.upserted} row(s) to Hostinger MySQL!`, 'success');
+      }
+    } catch (err) {
+      addToast(err.message, 'error', 5000);
+    } finally {
+      setMysqlBusy(false);
+    }
+  };
+
+  const handleMysqlPull = async (mode = 'replace') => {
+    if (
+      mode === 'replace' &&
+      !window.confirm('Pulling from Hostinger MySQL will replace local browser data with MySQL data. Continue?')
+    ) {
+      return;
+    }
+    await saveMysqlCreds();
+    setMysqlBusy(true);
+    try {
+      const res = await pullFromMysql({
+        apiBaseUrl: mysqlUrlDraft,
+        apiKey: mysqlKeyDraft,
+        mode,
+      });
+      addToast(`Pulled ${res.totalRestored} record(s) from Hostinger MySQL!`, 'success');
+    } catch (err) {
+      addToast(err.message, 'error', 5000);
+    } finally {
+      setMysqlBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
+      {/* 5: Hostinger MySQL Live Cloud Sync */}
+      <div className="rounded-2xl border border-indigo-200 bg-white p-5 space-y-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-bold text-slate-900">
+            <Database className="h-5 w-5 text-indigo-600" />
+            <span>Hostinger MySQL Database Sync (PHP + MySQL)</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMysqlHelpOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <HelpCircle className="h-4 w-4" /> Hostinger Setup Steps
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="sm:col-span-6">
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Hostinger API URL (points to <code>/api</code> folder)
+            </label>
+            <input
+              type="text"
+              value={mysqlUrlDraft}
+              onChange={(e) => setMysqlUrlDraft(e.target.value)}
+              onBlur={() => saveMysqlCreds()}
+              placeholder="https://yourdomain.com/api"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <label className="mb-1 block text-xs font-semibold text-slate-700">
+              Sync API Key (from <code>api/config.php</code>)
+            </label>
+            <input
+              type="password"
+              value={mysqlKeyDraft}
+              onChange={(e) => setMysqlKeyDraft(e.target.value)}
+              onBlur={() => saveMysqlCreds()}
+              placeholder="Enter secret api_key"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+            />
+          </div>
+          <div className="flex items-end sm:col-span-2">
+            <button
+              type="button"
+              disabled={mysqlBusy || !isOnline}
+              onClick={handleMysqlTest}
+              className="w-full rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              Test DB
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3.5 text-xs">
+          <label className="flex cursor-pointer items-center gap-2 font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={Boolean(settings.mysqlAutoSync)}
+              onChange={async (e) => {
+                const checked = e.target.checked;
+                await saveMysqlCreds(checked);
+              }}
+              className="h-4 w-4 rounded text-indigo-600"
+            />
+            <span>Auto-Sync every sale, stock & Khata change to MySQL</span>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={mysqlBusy || !isOnline}
+              onClick={() => handleMysqlPush('merge')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <CloudUpload className="h-4 w-4" /> Push Local → MySQL
+            </button>
+            <button
+              type="button"
+              disabled={mysqlBusy || !isOnline}
+              onClick={() => handleMysqlPull('replace')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+            >
+              <Server className="h-4 w-4 text-indigo-600" /> Pull MySQL → Device
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+          <span>
+            Last MySQL Sync:{' '}
+            <b className="text-slate-800">{formatDateTime(settings.lastMysqlSyncAt)}</b>
+          </span>
+          {settings.lastMysqlSyncStatus && (
+            <span className="inline-flex items-center gap-1 text-slate-700">
+              {settings.pendingMysqlSync ? (
+                <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              )}
+              {settings.lastMysqlSyncStatus}
+            </span>
+          )}
+        </div>
+      </div>
+
       {/* 1 & 2: Manual JSON Export & Disaster Recovery Restore */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
@@ -516,6 +710,54 @@ export default function BackupSyncCenter() {
             <div className="flex justify-end pt-2">
               <button
                 onClick={() => setHelpOpen(false)}
+                className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Hostinger MySQL Setup Guide Modal */}
+      {mysqlHelpOpen && (
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="animate-modal-pop w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-3 text-xs text-slate-700">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Hostinger MySQL & Hosting Setup Guide
+              </h3>
+              <button onClick={() => setMysqlHelpOpen(false)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <ol className="list-decimal pl-5 space-y-2 leading-relaxed">
+              <li>
+                In <b>Hostinger hPanel → Databases → Management</b>, create a new MySQL database
+                and user (note down DB Name, Username, and Password).
+              </li>
+              <li>
+                Click <b>Enter phpMyAdmin</b> next to that database, go to the <b>Import</b> tab,
+                and upload <code>hostinger/schema.sql</code> from this project.
+              </li>
+              <li>
+                Run <code>npm run build</code> locally and upload the entire contents of{' '}
+                <code>dist/</code> into Hostinger <b>File Manager → public_html/</b>.
+              </li>
+              <li>
+                Inside <code>public_html/api/</code>, rename <code>config.example.php</code> to{' '}
+                <code>config.php</code>, enter your Hostinger MySQL credentials, and set a strong
+                random <code>api_key</code>.
+              </li>
+              <li>
+                Open your domain in the browser, enter <code>https://yourdomain.com/api</code> and
+                your <code>api_key</code> above, click <b>Test DB</b>, and turn on{' '}
+                <b>Auto-Sync</b>!
+              </li>
+            </ol>
+            <div className="flex justify-end pt-2">
+              <button
+                onClick={() => setMysqlHelpOpen(false)}
                 className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white"
               >
                 Got it

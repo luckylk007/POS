@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, db, getAllSettings } from '../db/db';
 import { initializeDatabase } from '../db/seedData';
 import { checkAndRunDailyLocalBackup } from '../services/backupService';
 import { checkAndRunDailyDriveBackup } from '../services/googleDriveService';
+import { registerMysqlAutoSyncHooks, runStartupMysqlSync } from '../services/mysqlSyncService';
 
 const AppContext = createContext(null);
 
@@ -51,6 +52,15 @@ export function AppProvider({ children }) {
           setReady(true);
         }
 
+        // Register Hostinger MySQL auto-sync Dexie hooks
+        registerMysqlAutoSyncHooks();
+
+        // Startup sync with Hostinger MySQL if enabled
+        const mysqlRes = await runStartupMysqlSync();
+        if (mysqlRes && !mysqlRes.queued && mounted) {
+          addToast('Synced store data with Hostinger MySQL.', 'success', 3500);
+        }
+
         // Daily automatic local backup check on startup
         const localRes = await checkAndRunDailyLocalBackup(true);
         if (localRes && mounted) {
@@ -76,6 +86,10 @@ export function AppProvider({ children }) {
   useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
+      const mysqlRes = await runStartupMysqlSync().catch(() => null);
+      if (mysqlRes && !mysqlRes.queued) {
+        addToast('Offline changes synced to Hostinger MySQL.', 'success');
+      }
       const driveRes = await checkAndRunDailyDriveBackup();
       if (driveRes?.uploaded) {
         addToast(`Queued Google Drive backup synced: ${driveRes.file?.name}`, 'success');
