@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
@@ -308,7 +309,8 @@ export default function InvoicePrintModal({ isOpen, onClose, sale }) {
         </div>
       </div>
 
-      <div className="print-only">{renderInvoiceBody(true)}</div>
+      {typeof document !== 'undefined' &&
+        createPortal(<div className="print-only">{renderInvoiceBody(true)}</div>, document.body)}
     </>
   );
 }

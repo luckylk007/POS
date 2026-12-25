@@ -4,7 +4,7 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
-dist.zip
+*.zip
 
 # Local env & server credential files
 .env

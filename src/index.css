@@ -186,12 +186,20 @@
 /* Print Styles for Thermal 58mm, 80mm, A4 GST Invoice, and Barcode Labels */
 @media print {
   @page {
-    margin: 4mm;
+    margin: 5mm;
   }
 
+  html,
   body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #000000 !important;
+  }
+
+  #root {
+    display: none !important;
   }
 
   .no-print {
@@ -200,6 +208,9 @@
 
   .print-only {
     display: block !important;
+    position: static !important;
+    width: 100% !important;
+    overflow: visible !important;
   }
 
   .print-thermal-58 {

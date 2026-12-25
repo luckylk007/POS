@@ -16,7 +16,7 @@ import {
   Cpu,
   Zap,
 } from 'lucide-react';
-import { db, generateId } from '../../db/db';
+import { db, generateId, getOrCreateTerminalCode } from '../../db/db';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency } from '../../utils/formatters';
 import { calculateCartTotals, getPriceForTier, round2 } from '../../utils/posCalculations';
@@ -38,6 +38,8 @@ export default function PosBillingView() {
   const [cart, setCart] = useState([]);
   const [priceTier, setPriceTier] = useState('retail');
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [walkInName, setWalkInName] = useState('');
+  const [walkInPhone, setWalkInPhone] = useState('');
   const [cartDiscountType, setCartDiscountType] = useState('flat');
   const [cartDiscountValue, setCartDiscountValue] = useState(0);
   const [billNotes, setBillNotes] = useState('');
@@ -69,6 +71,14 @@ export default function PosBillingView() {
   const variants = useLiveQuery(() => db.variants.toArray(), [], []);
   const customers = useLiveQuery(() => db.customers.toArray(), [], []);
   const heldCarts = useLiveQuery(() => db.heldCarts.orderBy('createdAt').reverse().toArray(), [], []);
+  const salesCount = useLiveQuery(() => db.sales.count(), [], 0);
+
+  const nextInvoicePreview = useMemo(() => {
+    const prefix = settings.invoicePrefix || 'INV';
+    const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const term = getOrCreateTerminalCode();
+    return `${prefix}-${datePart}-${term}-${String(Number(salesCount || 0) + 1).padStart(4, '0')}`;
+  }, [settings.invoicePrefix, salesCount]);
 
   const productMap = useMemo(() => {
     const m = new Map();
@@ -227,11 +237,16 @@ export default function PosBillingView() {
       addToast('Add items to cart before holding.', 'warning');
       return;
     }
-    const label = selectedCustomer?.name || `Held Bill #${(heldCarts?.length || 0) + 1}`;
+    const label =
+      selectedCustomer?.name ||
+      walkInName.trim() ||
+      `Held Bill #${(heldCarts?.length || 0) + 1}`;
     await db.heldCarts.put({
       id: generateId('hold'),
       label,
       customerId: selectedCustomerId,
+      walkInName: walkInName.trim(),
+      walkInPhone: walkInPhone.trim(),
       priceTier,
       items: cart,
       cartDiscountType,
@@ -241,10 +256,12 @@ export default function PosBillingView() {
     });
     setCart([]);
     setSelectedCustomerId('');
+    setWalkInName('');
+    setWalkInPhone('');
     setCartDiscountValue(0);
     setBillNotes('');
     addToast(`Parked bill as "${label}"`, 'info');
-  }, [cart, selectedCustomer, selectedCustomerId, heldCarts, priceTier, cartDiscountType, cartDiscountValue, billNotes, addToast]);
+  }, [cart, selectedCustomer, selectedCustomerId, walkInName, walkInPhone, heldCarts, priceTier, cartDiscountType, cartDiscountValue, billNotes, addToast]);
 
   const handleResumeHeldCart = async (hc) => {
     if (cart.length > 0) {
@@ -252,6 +269,8 @@ export default function PosBillingView() {
     }
     setCart(hc.items || []);
     setSelectedCustomerId(hc.customerId || '');
+    setWalkInName(hc.walkInName || '');
+    setWalkInPhone(hc.walkInPhone || '');
     setPriceTier(hc.priceTier || 'retail');
     setCartDiscountType(hc.cartDiscountType || 'flat');
     setCartDiscountValue(Number(hc.cartDiscountValue || 0));
@@ -381,6 +400,8 @@ export default function PosBillingView() {
       const sale = await completeSale({
         cartItems: cart,
         customer: selectedCustomer,
+        walkInName,
+        walkInPhone,
         priceTier,
         cartDiscountType,
         cartDiscountValue,
@@ -393,6 +414,8 @@ export default function PosBillingView() {
       addToast(`Bill ${sale.invoiceNumber} completed!`, 'success');
       setCart([]);
       setSelectedCustomerId('');
+      setWalkInName('');
+      setWalkInPhone('');
       setCartDiscountValue(0);
       setBillNotes('');
       setCheckoutOpen(false);
@@ -613,6 +636,15 @@ export default function PosBillingView() {
       <div className="flex w-full flex-col rounded-2xl border border-slate-200 bg-white shadow-sm lg:w-[440px] xl:w-[480px]">
         {/* Customer & Tier Selector */}
         <div className="border-b border-slate-200 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-slate-500">
+              Invoice No: <b className="font-mono text-slate-900">{nextInvoicePreview}</b>
+            </span>
+            <span className="text-slate-400">
+              {selectedCustomer ? selectedCustomer.name : walkInName.trim() || 'Walk-in Customer'}
+            </span>
+          </div>
+
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 flex-1">
               <UserCheck className="h-4 w-4 text-slate-400 shrink-0" />
@@ -647,6 +679,25 @@ export default function PosBillingView() {
               ))}
             </div>
           </div>
+
+          {!selectedCustomer && (
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={walkInName}
+                onChange={(e) => setWalkInName(e.target.value)}
+                placeholder="Customer Name (optional)"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={walkInPhone}
+                onChange={(e) => setWalkInPhone(e.target.value)}
+                placeholder="Phone (optional)"
+                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          )}
 
           {selectedCustomer && (
             <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px]">

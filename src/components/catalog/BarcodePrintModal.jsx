@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency } from '../../utils/formatters';
@@ -101,26 +102,30 @@ export default function BarcodePrintModal({ isOpen, onClose, item }) {
         </div>
       </div>
 
-      {/* Dedicated print output */}
-      <div className="print-only barcode-label-grid">
-        {labels.map((_, idx) => (
-          <div key={idx} className="barcode-label-card">
-            <div style={{ fontSize: '9px', fontWeight: 700 }}>{settings.storeName}</div>
-            <div style={{ fontSize: '10px', fontWeight: 700 }}>{product.name}</div>
-            <div style={{ fontSize: '8px' }}>
-              {variant.variantName} ({variant.sku})
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'center' }}>
-              <BarcodeGraphic value={variant.barcode} height={28} width={1.2} fontSize={9} />
-            </div>
-            {showPrice && (
-              <div style={{ fontSize: '10px', fontWeight: 800 }}>
-                {formatCurrency(variant.retailPrice, settings.currencySymbol)} / {product.baseUnit}
+      {/* Dedicated print output mounted directly in document.body */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div className="print-only barcode-label-grid">
+            {labels.map((_, idx) => (
+              <div key={idx} className="barcode-label-card">
+                <div style={{ fontSize: '9px', fontWeight: 700 }}>{settings.storeName}</div>
+                <div style={{ fontSize: '10px', fontWeight: 700 }}>{product.name}</div>
+                <div style={{ fontSize: '8px' }}>
+                  {variant.variantName} ({variant.sku})
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center' }}>
+                  <BarcodeGraphic value={variant.barcode} height={28} width={1.2} fontSize={9} />
+                </div>
+                {showPrice && (
+                  <div style={{ fontSize: '10px', fontWeight: 800 }}>
+                    {formatCurrency(variant.retailPrice, settings.currencySymbol)} / {product.baseUnit}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        ))}
-      </div>
+            ))}
+          </div>,
+          document.body
+        )}
     </>
   );
 }
