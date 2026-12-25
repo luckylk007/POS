@@ -25,6 +25,8 @@ import { db } from './db/db';
 import { AppProvider, useApp } from './context/AppContext';
 import ToastContainer from './components/common/ToastContainer';
 import FirstTimeSetup from './components/common/FirstTimeSetup';
+import LoginScreen from './components/common/LoginScreen';
+import SuperAdminDashboard from './components/admin/SuperAdminDashboard';
 import DashboardView from './components/dashboard/DashboardView';
 import PosBillingView from './components/pos/PosBillingView';
 import InventoryView from './components/catalog/InventoryView';
@@ -33,6 +35,9 @@ import PurchasesView from './components/purchases/PurchasesView';
 import EodRegisterView from './components/eod/EodRegisterView';
 import ReportsView from './components/reports/ReportsView';
 import SettingsView from './components/settings/SettingsView';
+import { daysUntil } from './utils/formatters';
+import { verifyLocalPassword } from './utils/passwordHash';
+import { loginStoreWithServer } from './services/mysqlSyncService';
 
 function MainShell() {
   const {
@@ -40,8 +45,11 @@ function MainShell() {
     settings,
     users,
     activeUser,
+    storeInfo,
+    superAdmin,
     setActiveUser,
     switchUser,
+    logout,
     isOnline,
     activeTab,
     setActiveTab,
@@ -88,18 +96,42 @@ function MainShell() {
     );
   }
 
+  if (superAdmin) {
+    return (
+      <>
+        <SuperAdminDashboard />
+        <ToastContainer />
+      </>
+    );
+  }
+
   if (users.length === 0) {
     return (
       <>
         <FirstTimeSetup
-          onComplete={(adminUser) => {
-            if (adminUser) setActiveUser(adminUser);
+          onComplete={() => {
+            localStorage.removeItem('omnipos_factory_reset');
+            localStorage.removeItem('omnipos_active_user_id');
+            setActiveUser(null);
           }}
         />
         <ToastContainer />
       </>
     );
   }
+
+  if (!activeUser) {
+    return (
+      <>
+        <LoginScreen />
+        <ToastContainer />
+      </>
+    );
+  }
+
+  const subDaysLeft = storeInfo?.subscriptionExpiresAt
+    ? daysUntil(storeInfo.subscriptionExpiresAt)
+    : null;
 
   const navItems = [
     {
@@ -175,16 +207,37 @@ function MainShell() {
     setPinInput('');
   };
 
-  const handlePinConfirm = (e) => {
+  const handlePinConfirm = async (e) => {
     e.preventDefault();
     if (!targetUser) return;
-    if (pinInput.trim() === String(targetUser.pin).trim()) {
-      switchUser(targetUser);
-      setTargetUser(null);
-      setPinInput('');
-      setSwitchModalOpen(false);
-    } else {
-      addToast(`Incorrect PIN for ${targetUser.name}.`, 'error');
+    const cleanPass = pinInput.trim();
+    try {
+      if (storeInfo?.storeCode && navigator.onLine) {
+        const remote = await loginStoreWithServer({
+          storeCode: storeInfo.storeCode,
+          name: targetUser.name,
+          password: cleanPass,
+          apiBaseUrl: settings.mysqlApiBaseUrl,
+        });
+        if (remote?.ok && remote.user) {
+          switchUser(remote.user);
+          setTargetUser(null);
+          setPinInput('');
+          setSwitchModalOpen(false);
+          return;
+        }
+      }
+      const valid = await verifyLocalPassword(targetUser, cleanPass);
+      if (valid) {
+        switchUser(targetUser);
+        setTargetUser(null);
+        setPinInput('');
+        setSwitchModalOpen(false);
+      } else {
+        addToast(`Incorrect password for ${targetUser.name}.`, 'error');
+      }
+    } catch (err) {
+      addToast(err.message || `Incorrect password for ${targetUser.name}.`, 'error');
     }
   };
 
@@ -310,33 +363,55 @@ function MainShell() {
           )}
         </div>
 
-        <button
-          onClick={() => {
-            setTargetUser(null);
-            setSwitchModalOpen(true);
-            setMobileMenuOpen(false);
-          }}
-          title={isCollapsed ? `${activeUser?.name} (${activeUser?.role}) — Switch` : 'Switch Operator'}
-          className={`flex w-full items-center rounded-2xl bg-[#312E37] hover:bg-[#3C3944] transition ${
-            isCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2.5'
-          }`}
-        >
-          {isCollapsed ? (
-            <LogOut className="h-4 w-4 text-[#DBD3F5]" />
-          ) : (
-            <>
-              <div className="min-w-0 text-left">
-                <div className="truncate text-xs font-bold text-white">
-                  {activeUser?.name || 'Operator'}
+        <div className="flex gap-1.5">
+          <button
+            onClick={() => {
+              setTargetUser(null);
+              setSwitchModalOpen(true);
+              setMobileMenuOpen(false);
+            }}
+            title={isCollapsed ? `${activeUser?.name} (${activeUser?.role}) — Switch` : 'Switch Operator'}
+            className={`flex flex-1 items-center rounded-2xl bg-[#312E37] hover:bg-[#3C3944] transition ${
+              isCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'
+            }`}
+          >
+            {isCollapsed ? (
+              <ShieldCheck className="h-4 w-4 text-[#DBD3F5]" />
+            ) : (
+              <>
+                <div className="min-w-0 text-left">
+                  <div className="truncate text-xs font-bold text-white">
+                    {activeUser?.name || 'Operator'}
+                  </div>
+                  <div className="text-[10px] uppercase tracking-wider text-[#DBD3F5]">
+                    {activeUser?.role} • Switch
+                  </div>
                 </div>
-                <div className="text-[10px] uppercase tracking-wider text-[#DBD3F5]">
-                  {activeUser?.role}
-                </div>
-              </div>
-              <LogOut className="h-4 w-4 shrink-0 text-[#DBD3F5]" />
-            </>
+              </>
+            )}
+          </button>
+          {!isCollapsed && (
+            <button
+              onClick={() => {
+                setMobileMenuOpen(false);
+                logout();
+              }}
+              title="Logout"
+              className="flex items-center justify-center rounded-2xl bg-rose-500/15 px-3 text-rose-300 hover:bg-rose-500/25 hover:text-rose-200 transition"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           )}
-        </button>
+        </div>
+        {isCollapsed && (
+          <button
+            onClick={() => logout()}
+            title="Logout"
+            className="flex w-full items-center justify-center rounded-2xl bg-rose-500/15 p-2.5 text-rose-300 hover:bg-rose-500/25 hover:text-rose-200 transition"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -434,12 +509,29 @@ function MainShell() {
                 </div>
               </div>
             </button>
+
+            <button
+              onClick={logout}
+              title="Logout"
+              className="flex h-10 items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3 text-xs font-bold text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </header>
 
         {/* Active Page Content */}
-        <main className="no-print flex-1 overflow-hidden px-4 pb-4 sm:px-6 sm:pb-5">
-          <div key={activeTab} className="h-full animate-page-enter">
+        <main className="no-print flex-1 flex flex-col overflow-hidden px-4 pb-4 sm:px-6 sm:pb-5">
+          {subDaysLeft !== null && subDaysLeft <= 15 && (
+            <div className="mb-3 flex shrink-0 items-center justify-between rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900">
+              <span>
+                Subscription Reminder: Your <b>{storeInfo.planName}</b> plan expires in{' '}
+                <b>{Math.max(0, subDaysLeft)} day(s)</b> ({storeInfo.subscriptionExpiresAt}). Contact your provider to renew.
+              </span>
+            </div>
+          )}
+          <div key={activeTab} className="flex-1 overflow-hidden animate-page-enter">
             {activeTab === 'dashboard' && <DashboardView />}
             {activeTab === 'pos' && <PosBillingView />}
             {activeTab === 'inventory' && <InventoryView />}
@@ -493,17 +585,16 @@ function MainShell() {
             ) : (
               <form onSubmit={handlePinConfirm} className="space-y-3">
                 <div className="text-xs text-[#6F6D78]">
-                  Enter PIN for <b>{targetUser.name}</b> ({targetUser.role.toUpperCase()}):
+                  Enter Password / PIN for <b>{targetUser.name}</b> ({targetUser.role.toUpperCase()}):
                 </div>
                 <input
                   type="password"
-                  inputMode="numeric"
                   autoFocus
                   required
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
-                  placeholder="Enter PIN"
-                  className="w-full rounded-2xl border border-[#DCDCE2] px-3 py-2.5 text-center text-lg tracking-widest focus:border-[#877FC1] focus:outline-none"
+                  placeholder="Enter password"
+                  className="w-full rounded-2xl border border-[#DCDCE2] px-3 py-2.5 text-center text-base tracking-wider focus:border-[#877FC1] focus:outline-none"
                 />
                 <div className="flex justify-end gap-2">
                   <button

@@ -15,8 +15,11 @@ function sendCorsAndPreflight($config) {
     $origin = $config['allowed_origin'] ?? '*';
     header('Access-Control-Allow-Origin: ' . $origin);
     header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, X-API-Key, Authorization');
+    header('Access-Control-Allow-Headers: Content-Type, X-Session-Token, X-API-Key, Authorization');
     header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    header('Pragma: no-cache');
+    header('Expires: 0');
 
     if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
         http_response_code(204);
@@ -28,24 +31,6 @@ function sendJson($data, $statusCode = 200) {
     http_response_code($statusCode);
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
-}
-
-function verifyApiKey($config) {
-    $expected = (string)($config['api_key'] ?? '');
-    if ($expected === '' || $expected === 'CHANGE_THIS_TO_A_LONG_SECRET_KEY') {
-        sendJson(['ok' => false, 'error' => 'Server api_key is not configured in api/config.php.'], 500);
-    }
-
-    $provided = '';
-    if (!empty($_SERVER['HTTP_X_API_KEY'])) {
-        $provided = (string)$_SERVER['HTTP_X_API_KEY'];
-    } elseif (!empty($_GET['apiKey'])) {
-        $provided = (string)$_GET['apiKey'];
-    }
-
-    if ($provided === '' || !hash_equals($expected, $provided)) {
-        sendJson(['ok' => false, 'error' => 'Unauthorized: Invalid Sync API Key.'], 401);
-    }
 }
 
 function getPdo($config) {
@@ -65,10 +50,139 @@ function getPdo($config) {
     }
 }
 
-/**
- * Strict mapping between Dexie store names/fields and MySQL table/column names.
- * Prevents arbitrary SQL injection and handles JSON & numeric/boolean conversions cleanly.
- */
+function serverNowMs() {
+    return (int)round(microtime(true) * 1000);
+}
+
+function getSigningSecret($config) {
+    $secret = (string)($config['jwt_secret'] ?? '');
+    if ($secret !== '' && $secret !== 'CHANGE_THIS_TO_A_RANDOM_64_CHAR_SECRET_KEY') {
+        return $secret;
+    }
+    $fallback = (string)($config['api_key'] ?? '') . '|' . (string)($config['db_pass'] ?? '');
+    return hash('sha256', 'omnipos_fallback_' . $fallback);
+}
+
+function base64UrlEncode($str) {
+    return rtrim(strtr(base64_encode($str), '+/', '-_'), '=');
+}
+
+function base64UrlDecode($str) {
+    $pad = strlen($str) % 4;
+    if ($pad > 0) $str .= str_repeat('=', 4 - $pad);
+    return base64_decode(strtr($str, '-_', '+/'));
+}
+
+function signToken(array $payload, $secret, $ttlSeconds = 86400 * 30) {
+    $payload['iat'] = time();
+    $payload['exp'] = time() + $ttlSeconds;
+    $body = base64UrlEncode(json_encode($payload, JSON_UNESCAPED_UNICODE));
+    $sig = base64UrlEncode(hash_hmac('sha256', $body, $secret, true));
+    return $body . '.' . $sig;
+}
+
+function verifyToken($token, $secret) {
+    $parts = explode('.', (string)$token);
+    if (count($parts) !== 2) return null;
+    [$body, $sig] = $parts;
+    $expectedSig = base64UrlEncode(hash_hmac('sha256', $body, $secret, true));
+    if (!hash_equals($expectedSig, $sig)) return null;
+    $data = json_decode(base64UrlDecode($body), true);
+    if (!is_array($data) || empty($data['exp']) || time() > (int)$data['exp']) {
+        return null;
+    }
+    return $data;
+}
+
+function extractBearerToken() {
+    if (!empty($_SERVER['HTTP_X_SESSION_TOKEN'])) {
+        return trim((string)$_SERVER['HTTP_X_SESSION_TOKEN']);
+    }
+    $auth = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+    if (stripos($auth, 'Bearer ') === 0) {
+        return trim(substr($auth, 7));
+    }
+    return '';
+}
+
+function isStoreSubscriptionActive($storeRow) {
+    if (!$storeRow) return [false, 'Store not found.'];
+    if (($storeRow['status'] ?? '') !== 'active') {
+        return [false, 'Store subscription is suspended. Please contact your provider.'];
+    }
+    $today = gmdate('Y-m-d');
+    $exp = (string)($storeRow['subscription_expires_at'] ?? '');
+    if ($exp !== '' && $exp < $today) {
+        return [false, "Store subscription expired on {$exp}. Please renew to continue."];
+    }
+    return [true, ''];
+}
+
+function formatStorePublic($row) {
+    return [
+        'id' => $row['id'],
+        'storeCode' => $row['store_code'],
+        'storeName' => $row['store_name'],
+        'ownerName' => $row['owner_name'] ?? '',
+        'ownerPhone' => $row['owner_phone'] ?? '',
+        'ownerEmail' => $row['owner_email'] ?? '',
+        'planName' => $row['plan_name'] ?? 'Yearly',
+        'status' => $row['status'] ?? 'active',
+        'subscriptionStart' => $row['subscription_start'] ?? '',
+        'subscriptionExpiresAt' => $row['subscription_expires_at'] ?? '',
+        'notes' => $row['notes'] ?? '',
+        'createdAt' => $row['created_at'] ?? '',
+    ];
+}
+
+function requireStoreAuth($config, $pdo) {
+    $token = extractBearerToken();
+    $payload = verifyToken($token, getSigningSecret($config));
+    if (!$payload || ($payload['kind'] ?? '') !== 'store_user' || empty($payload['storeId']) || empty($payload['userId'])) {
+        sendJson(['ok' => false, 'code' => 'UNAUTHORIZED', 'error' => 'Session expired or invalid. Please login again.'], 401);
+    }
+
+    $storeStmt = $pdo->prepare('SELECT * FROM `stores` WHERE `id` = :id LIMIT 1');
+    $storeStmt->execute([':id' => $payload['storeId']]);
+    $store = $storeStmt->fetch();
+
+    [$active, $msg] = isStoreSubscriptionActive($store);
+    if (!$active) {
+        sendJson(['ok' => false, 'code' => 'SUBSCRIPTION_INACTIVE', 'error' => $msg], 403);
+    }
+
+    $userStmt = $pdo->prepare('SELECT `id`, `name`, `role`, `is_active` FROM `users` WHERE `store_id` = :sid AND `id` = :uid LIMIT 1');
+    $userStmt->execute([':sid' => $payload['storeId'], ':uid' => $payload['userId']]);
+    $user = $userStmt->fetch();
+    if (!$user || !$user['is_active']) {
+        sendJson(['ok' => false, 'code' => 'UNAUTHORIZED', 'error' => 'User account disabled or removed.'], 401);
+    }
+
+    return [
+        'storeId' => $store['id'],
+        'store' => $store,
+        'userId' => $user['id'],
+        'userName' => $user['name'],
+        'role' => $user['role'],
+    ];
+}
+
+function requireSuperAdminAuth($config, $pdo) {
+    $token = extractBearerToken();
+    $payload = verifyToken($token, getSigningSecret($config));
+    if (!$payload || ($payload['kind'] ?? '') !== 'super_admin' || empty($payload['superAdminId'])) {
+        sendJson(['ok' => false, 'code' => 'UNAUTHORIZED', 'error' => 'Super Admin session expired or invalid.'], 401);
+    }
+
+    $stmt = $pdo->prepare('SELECT `id`, `username` FROM `super_admins` WHERE `id` = :id LIMIT 1');
+    $stmt->execute([':id' => $payload['superAdminId']]);
+    $sa = $stmt->fetch();
+    if (!$sa) {
+        sendJson(['ok' => false, 'code' => 'UNAUTHORIZED', 'error' => 'Super Admin account not found.'], 401);
+    }
+    return $sa;
+}
+
 function getTableSpecs() {
     return [
         'products' => [
@@ -331,7 +445,6 @@ function getTableSpecs() {
                 'id' => ['id', 'str'],
                 'name' => ['name', 'str'],
                 'role' => ['role', 'str'],
-                'pin' => ['pin', 'str'],
                 'isActive' => ['is_active', 'bool'],
                 'createdAt' => ['created_at', 'str'],
             ],

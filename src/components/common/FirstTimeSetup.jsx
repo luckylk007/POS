@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Store, ShieldCheck, Upload, ArrowRight, CheckCircle2, Database, X } from 'lucide-react';
 import { DEFAULT_SETTINGS, db, generateId, saveSettingsBulk } from '../../db/db';
 import { parseAndValidateBackup, restoreBackup } from '../../services/backupService';
-import { pullFromMysql, saveDeviceMysqlCreds } from '../../services/mysqlSyncService';
+import { loginStoreWithServer } from '../../services/mysqlSyncService';
+import { hashLocalVerifier } from '../../utils/passwordHash';
 import { useApp } from '../../context/AppContext';
 
 export default function FirstTimeSetup({ onComplete }) {
@@ -23,32 +24,31 @@ export default function FirstTimeSetup({ onComplete }) {
   const [error, setError] = useState('');
   const [mysqlModalOpen, setMysqlModalOpen] = useState(false);
   const [mysqlUrl, setMysqlUrl] = useState(`${window.location.origin}/api`);
-  const [mysqlKey, setMysqlKey] = useState('');
+  const [mysqlStoreCode, setMysqlStoreCode] = useState('LC001');
+  const [mysqlUsername, setMysqlUsername] = useState('');
+  const [mysqlPassword, setMysqlPassword] = useState('');
 
   const handleMysqlPullSetup = async (e) => {
     e.preventDefault();
     setError('');
     setSaving(true);
     try {
-      saveDeviceMysqlCreds(mysqlUrl.trim(), mysqlKey.trim(), true);
-      const res = await pullFromMysql({
-        apiBaseUrl: mysqlUrl.trim(),
-        apiKey: mysqlKey.trim(),
-        mode: 'replace',
+      const res = await loginStoreWithServer({
+        storeCode: mysqlStoreCode,
+        name: mysqlUsername,
+        password: mysqlPassword,
+        apiBaseUrl: mysqlUrl,
       });
-      const users = await db.users.toArray();
-      if (users.length === 0) {
-        setError('Connected to MySQL, but no store users were found in the database yet.');
-        setSaving(false);
+      if (!res?.ok) {
+        setError('Could not connect to Hostinger MySQL API. Check URL and credentials.');
         return;
       }
-      const admin = users.find((u) => u.role === 'admin' && u.isActive) || users[0];
-      localStorage.setItem('omnipos_active_user_id', admin.id);
-      addToast(`Connected to Hostinger MySQL & loaded ${res.totalRestored} records!`, 'success');
+      localStorage.removeItem('omnipos_factory_reset');
+      addToast(`Connected to ${res.store.storeName}!`, 'success');
       setMysqlModalOpen(false);
-      onComplete(admin);
+      onComplete(res.user);
     } catch (err) {
-      setError(`MySQL sync failed: ${err.message}`);
+      setError(`MySQL login failed: ${err.message}`);
     } finally {
       setSaving(false);
     }
@@ -91,31 +91,34 @@ export default function FirstTimeSetup({ onComplete }) {
         storeGstin: storeGstin.trim(),
       });
 
+      const adminId = generateId('usr');
       const adminUser = {
-        id: generateId('usr'),
+        id: adminId,
         name: adminName.trim(),
         role: 'admin',
-        pin: adminPin.trim(),
+        passwordVerifier: await hashLocalVerifier(adminId, adminPin.trim()),
         isActive: true,
         createdAt: now,
       };
       const usersToCreate = [adminUser];
 
       if (cashierName.trim()) {
+        const cashierId = generateId('usr');
         usersToCreate.push({
-          id: generateId('usr'),
+          id: cashierId,
           name: cashierName.trim(),
           role: 'cashier',
-          pin: cashierPin.trim(),
+          passwordVerifier: await hashLocalVerifier(cashierId, cashierPin.trim()),
           isActive: true,
           createdAt: now,
         });
       }
 
       await db.users.bulkPut(usersToCreate);
-      localStorage.setItem('omnipos_active_user_id', adminUser.id);
-      addToast(`Welcome to ${storeName.trim()}! Store initialized.`, 'success');
-      onComplete(adminUser);
+      localStorage.removeItem('omnipos_factory_reset');
+      localStorage.removeItem('omnipos_active_user_id');
+      addToast(`${storeName.trim()} setup complete! Please login with your password.`, 'success');
+      onComplete(null);
     } catch (err) {
       setError(err.message || 'Failed to initialize store.');
     } finally {
@@ -294,27 +297,25 @@ export default function FirstTimeSetup({ onComplete }) {
                 </label>
                 <input
                   type="password"
-                  inputMode="numeric"
                   required
                   minLength={4}
                   value={adminPin}
                   onChange={(e) => setAdminPin(e.target.value)}
-                  placeholder="••••"
+                  placeholder="••••••••"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Confirm PIN *
+                  Confirm Password / PIN *
                 </label>
                 <input
                   type="password"
-                  inputMode="numeric"
                   required
                   minLength={4}
                   value={confirmPin}
                   onChange={(e) => setConfirmPin(e.target.value)}
-                  placeholder="••••"
+                  placeholder="••••••••"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
@@ -335,11 +336,10 @@ export default function FirstTimeSetup({ onComplete }) {
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Cashier PIN (4+ digits)
+                  Cashier Password / PIN (4+ chars)
                 </label>
                 <input
                   type="password"
-                  inputMode="numeric"
                   value={cashierPin}
                   onChange={(e) => setCashierPin(e.target.value)}
                   placeholder="Optional"
@@ -395,14 +395,34 @@ export default function FirstTimeSetup({ onComplete }) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold">Sync API Key</label>
+              <label className="mb-1 block text-xs font-semibold">Store Code</label>
+              <input
+                type="text"
+                required
+                value={mysqlStoreCode}
+                onChange={(e) => setMysqlStoreCode(e.target.value.toUpperCase())}
+                placeholder="LC001"
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Username</label>
+              <input
+                type="text"
+                required
+                value={mysqlUsername}
+                onChange={(e) => setMysqlUsername(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold">Password</label>
               <input
                 type="password"
                 required
-                value={mysqlKey}
-                onChange={(e) => setMysqlKey(e.target.value)}
-                placeholder="api_key from api/config.php"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                value={mysqlPassword}
+                onChange={(e) => setMysqlPassword(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
             <div className="flex justify-end gap-2">

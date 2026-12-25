@@ -1,4 +1,4 @@
-import { db, generateId } from '../db/db';
+import { db, generateId, getOrCreateTerminalCode } from '../db/db';
 import { calculateCartTotals, round2 } from '../utils/posCalculations';
 import { allocateFefoBatches } from './inventoryService';
 
@@ -55,8 +55,13 @@ export async function completeSale({
     'rw',
     [db.sales, db.variants, db.batches, db.serials, db.customers, db.khataLedger],
     async () => {
-      const count = await db.sales.count();
-      const invoiceNumber = `${prefix}-${datePart}-${String(count + 1).padStart(4, '0')}`;
+      const term = getOrCreateTerminalCode();
+      let seq = (await db.sales.count()) + 1;
+      let invoiceNumber = `${prefix}-${datePart}-${term}-${String(seq).padStart(4, '0')}`;
+      while (await db.sales.where('invoiceNumber').equals(invoiceNumber).count()) {
+        seq += 1;
+        invoiceNumber = `${prefix}-${datePart}-${term}-${String(seq).padStart(4, '0')}`;
+      }
       const saleId = generateId('sale');
 
       const finalItems = [];
@@ -189,8 +194,13 @@ export async function processSaleReturn({
       const liveSale = await db.sales.get(sale.id);
       if (!liveSale) throw new Error('Original invoice not found.');
 
-      const retCount = await db.saleReturns.count();
-      const returnNumber = `${prefix}-${datePart}-${String(retCount + 1).padStart(4, '0')}`;
+      const term = getOrCreateTerminalCode();
+      let retSeq = (await db.saleReturns.count()) + 1;
+      let returnNumber = `${prefix}-${datePart}-${term}-${String(retSeq).padStart(4, '0')}`;
+      while (await db.saleReturns.where('returnNumber').equals(returnNumber).count()) {
+        retSeq += 1;
+        returnNumber = `${prefix}-${datePart}-${term}-${String(retSeq).padStart(4, '0')}`;
+      }
       const returnId = generateId('ret');
 
       let totalRefund = 0;
@@ -331,6 +341,92 @@ export async function processSaleReturn({
       };
       await db.saleReturns.put(retDoc);
       return retDoc;
+    }
+  );
+}
+
+export async function voidSale({ sale, reason = 'Cancelled / Wrong Bill', user }) {
+  if (!sale) throw new Error('Invoice not found.');
+  const now = new Date().toISOString();
+
+  return db.transaction(
+    'rw',
+    [db.sales, db.variants, db.batches, db.serials, db.customers, db.khataLedger],
+    async () => {
+      const liveSale = await db.sales.get(sale.id);
+      if (!liveSale) throw new Error('Invoice not found.');
+      if (liveSale.status === 'voided') {
+        throw new Error('This invoice has already been voided.');
+      }
+
+      for (const it of liveSale.items || []) {
+        const remainingQty = round2(Math.max(0, Number(it.qty) - Number(it.returnedQty || 0)));
+        if (remainingQty <= 0 || it.isCustomItem || !it.variantId) continue;
+
+        const baseRestore = round2(remainingQty * Number(it.uomFactor || 1));
+        const variant = await db.variants.get(it.variantId);
+        if (variant) {
+          await db.variants.update(variant.id, {
+            stock: round2(Number(variant.stock || 0) + baseRestore),
+            updatedAt: now,
+          });
+        }
+
+        if (it.batchAllocations?.length > 0) {
+          const targetBatchId = it.batchAllocations[0].batchId;
+          const batch = await db.batches.get(targetBatchId);
+          if (batch) {
+            await db.batches.update(batch.id, {
+              quantity: round2(Number(batch.quantity || 0) + baseRestore),
+            });
+          }
+        }
+
+        if (it.serialNumbers?.length > 0) {
+          const varSerials = await db.serials.where('variantId').equals(it.variantId).toArray();
+          for (const sn of it.serialNumbers) {
+            const match = varSerials.find((s) => s.serialNumber === sn && s.saleId === liveSale.id);
+            if (match) {
+              await db.serials.update(match.id, {
+                status: 'in_stock',
+                saleId: '',
+                updatedAt: now,
+              });
+            }
+          }
+        }
+      }
+
+      if (liveSale.customerId && Number(liveSale.creditAmount || 0) > 0) {
+        const cust = await db.customers.get(liveSale.customerId);
+        if (cust) {
+          const reverseAmt = round2(Number(liveSale.creditAmount || 0));
+          const nextBal = round2(Number(cust.creditBalance || 0) - reverseAmt);
+          await db.customers.update(cust.id, { creditBalance: nextBal, updatedAt: now });
+          await db.khataLedger.put({
+            id: generateId('kht'),
+            partyType: 'customer',
+            partyId: cust.id,
+            partyName: cust.name,
+            type: 'return_adjust',
+            amount: reverseAmt,
+            balanceAfter: nextBal,
+            paymentMode: 'Void Reversal',
+            referenceId: liveSale.id,
+            referenceNumber: liveSale.invoiceNumber,
+            notes: `Voided ${liveSale.invoiceNumber}: ${reason}`,
+            createdAt: now,
+            createdBy: user?.name || 'Admin',
+          });
+        }
+      }
+
+      await db.sales.update(liveSale.id, {
+        status: 'voided',
+        notes: `${liveSale.notes ? liveSale.notes + ' | ' : ''}VOIDED by ${user?.name || 'Admin'}: ${reason}`,
+      });
+
+      return { ok: true };
     }
   );
 }

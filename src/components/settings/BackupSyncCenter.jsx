@@ -31,15 +31,15 @@ import {
   uploadBackupToDrive,
 } from '../../services/googleDriveService';
 import {
-  pullFromMysql,
-  pushToMysql,
-  saveDeviceMysqlCreds,
+  getStoreSession,
+  pushAllLocalToMysql,
+  syncWithMysql,
   testMysqlConnection,
 } from '../../services/mysqlSyncService';
 import { formatDateTime, getTodayDateStr } from '../../utils/formatters';
 
 export default function BackupSyncCenter() {
-  const { settings, isOnline, addToast } = useApp();
+  const { settings, storeInfo, isOnline, addToast } = useApp();
 
   const [restorePreview, setRestorePreview] = useState(null);
   const [restoreSourceLabel, setRestoreSourceLabel] = useState('');
@@ -54,14 +54,12 @@ export default function BackupSyncCenter() {
   const [mysqlUrlDraft, setMysqlUrlDraft] = useState(
     settings.mysqlApiBaseUrl || `${window.location.origin}/api`
   );
-  const [mysqlKeyDraft, setMysqlKeyDraft] = useState(settings.mysqlApiKey || '');
   const [mysqlBusy, setMysqlBusy] = useState(false);
   const [mysqlHelpOpen, setMysqlHelpOpen] = useState(false);
 
   useEffect(() => {
     setMysqlUrlDraft(settings.mysqlApiBaseUrl || `${window.location.origin}/api`);
-    setMysqlKeyDraft(settings.mysqlApiKey || '');
-  }, [settings.mysqlApiBaseUrl, settings.mysqlApiKey]);
+  }, [settings.mysqlApiBaseUrl]);
 
   useEffect(() => {
     setClientIdDraft(settings.googleClientId || '');
@@ -195,21 +193,11 @@ export default function BackupSyncCenter() {
     }
   };
 
-  const saveMysqlCreds = async (autoSyncVal = settings.mysqlAutoSync) => {
-    await saveSettingsBulk({
-      mysqlApiBaseUrl: mysqlUrlDraft.trim(),
-      mysqlApiKey: mysqlKeyDraft.trim(),
-      mysqlEnabled: Boolean(mysqlKeyDraft.trim()),
-      mysqlAutoSync: Boolean(autoSyncVal),
-    });
-    saveDeviceMysqlCreds(mysqlUrlDraft.trim(), mysqlKeyDraft.trim(), Boolean(autoSyncVal));
-  };
-
   const handleMysqlTest = async () => {
-    await saveMysqlCreds();
+    await saveSettingsBulk({ mysqlApiBaseUrl: mysqlUrlDraft.trim() });
     setMysqlBusy(true);
     try {
-      const res = await testMysqlConnection(mysqlUrlDraft, mysqlKeyDraft);
+      const res = await testMysqlConnection(mysqlUrlDraft.trim());
       addToast(res.message, res.ok ? 'success' : 'warning', 5000);
     } catch (err) {
       addToast(err.message, 'error', 5000);
@@ -218,19 +206,35 @@ export default function BackupSyncCenter() {
     }
   };
 
-  const handleMysqlPush = async (mode = 'merge') => {
-    await saveMysqlCreds();
+  const handleMysqlPush = async () => {
+    await saveSettingsBulk({ mysqlApiBaseUrl: mysqlUrlDraft.trim() });
     setMysqlBusy(true);
     try {
-      const res = await pushToMysql({
-        apiBaseUrl: mysqlUrlDraft,
-        apiKey: mysqlKeyDraft,
-        mode,
-      });
-      if (res.queued) {
-        addToast('Offline: sync queued until internet returns.', 'warning');
+      const res = await pushAllLocalToMysql();
+      addToast(`Saved & pushed ${res.upserted} row(s) to Hostinger MySQL!`, 'success');
+    } catch (err) {
+      addToast(err.message, 'error', 5000);
+    } finally {
+      setMysqlBusy(false);
+    }
+  };
+
+  const handleMysqlPull = async () => {
+    await saveSettingsBulk({ mysqlApiBaseUrl: mysqlUrlDraft.trim() });
+    setMysqlBusy(true);
+    try {
+      const res = await syncWithMysql({ forcePull: true, fullPull: true });
+      if (!res) {
+        addToast('Login with your Store Code while online to enable Hostinger MySQL sync.', 'warning');
+      } else if (res?.queued) {
+        addToast('Offline: cannot reach Hostinger MySQL right now.', 'warning');
       } else {
-        addToast(`Pushed ${res.upserted} row(s) to Hostinger MySQL!`, 'success');
+        addToast(
+          res?.totalRestored > 0
+            ? `Real-time Delta Sync complete! Merged ${res.totalRestored} record(s) from MySQL.`
+            : 'Already up to date with Hostinger MySQL.',
+          'success'
+        );
       }
     } catch (err) {
       addToast(err.message, 'error', 5000);
@@ -239,37 +243,16 @@ export default function BackupSyncCenter() {
     }
   };
 
-  const handleMysqlPull = async (mode = 'replace') => {
-    if (
-      mode === 'replace' &&
-      !window.confirm('Pulling from Hostinger MySQL will replace local browser data with MySQL data. Continue?')
-    ) {
-      return;
-    }
-    await saveMysqlCreds();
-    setMysqlBusy(true);
-    try {
-      const res = await pullFromMysql({
-        apiBaseUrl: mysqlUrlDraft,
-        apiKey: mysqlKeyDraft,
-        mode,
-      });
-      addToast(`Pulled ${res.totalRestored} record(s) from Hostinger MySQL!`, 'success');
-    } catch (err) {
-      addToast(err.message, 'error', 5000);
-    } finally {
-      setMysqlBusy(false);
-    }
-  };
+  const activeSession = getStoreSession();
 
   return (
     <div className="space-y-5">
-      {/* 5: Hostinger MySQL Live Cloud Sync */}
+      {/* Hostinger Multi-Tenant MySQL Delta Sync */}
       <div className="rounded-2xl border border-indigo-200 bg-white p-5 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-slate-900">
             <Database className="h-5 w-5 text-indigo-600" />
-            <span>Hostinger MySQL Database Sync (PHP + MySQL)</span>
+            <span>Hostinger MySQL Multi-Tenant Delta Sync</span>
           </div>
           <button
             type="button"
@@ -280,34 +263,35 @@ export default function BackupSyncCenter() {
           </button>
         </div>
 
+        {(storeInfo || activeSession?.store) && (
+          <div className="flex flex-wrap items-center gap-4 rounded-xl bg-indigo-50/70 px-3.5 py-2.5 text-xs text-slate-800">
+            <span>
+              Store Code: <b className="font-mono text-indigo-700">{(storeInfo || activeSession.store).storeCode}</b>
+            </span>
+            <span>
+              Plan: <b>{(storeInfo || activeSession.store).planName}</b>
+            </span>
+            <span>
+              Subscription Expires: <b>{(storeInfo || activeSession.store).subscriptionExpiresAt}</b>
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-          <div className="sm:col-span-6">
+          <div className="sm:col-span-9">
             <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Hostinger API URL (points to <code>/api</code> folder)
+              Hostinger API URL (authenticated automatically via Store Login token)
             </label>
             <input
               type="text"
               value={mysqlUrlDraft}
               onChange={(e) => setMysqlUrlDraft(e.target.value)}
-              onBlur={() => saveMysqlCreds()}
+              onBlur={() => saveSettingsBulk({ mysqlApiBaseUrl: mysqlUrlDraft.trim() })}
               placeholder="https://yourdomain.com/api"
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
             />
           </div>
-          <div className="sm:col-span-4">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Sync API Key (from <code>api/config.php</code>)
-            </label>
-            <input
-              type="password"
-              value={mysqlKeyDraft}
-              onChange={(e) => setMysqlKeyDraft(e.target.value)}
-              onBlur={() => saveMysqlCreds()}
-              placeholder="Enter secret api_key"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
-            />
-          </div>
-          <div className="flex items-end sm:col-span-2">
+          <div className="flex items-end sm:col-span-3">
             <button
               type="button"
               disabled={mysqlBusy || !isOnline}
@@ -324,31 +308,28 @@ export default function BackupSyncCenter() {
             <input
               type="checkbox"
               checked={Boolean(settings.mysqlAutoSync)}
-              onChange={async (e) => {
-                const checked = e.target.checked;
-                await saveMysqlCreds(checked);
-              }}
+              onChange={(e) => saveSettingsBulk({ mysqlAutoSync: e.target.checked })}
               className="h-4 w-4 rounded text-indigo-600"
             />
-            <span>Auto-Sync every sale, stock & Khata change to MySQL</span>
+            <span>Auto Delta-Sync every change to MySQL</span>
           </label>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={mysqlBusy || !isOnline}
-              onClick={() => handleMysqlPush('merge')}
+              onClick={handleMysqlPush}
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
             >
-              <CloudUpload className="h-4 w-4" /> Push Local → MySQL
+              <CloudUpload className="h-4 w-4" /> Full Push → MySQL
             </button>
             <button
               type="button"
               disabled={mysqlBusy || !isOnline}
-              onClick={() => handleMysqlPull('replace')}
+              onClick={handleMysqlPull}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
             >
-              <Server className="h-4 w-4 text-indigo-600" /> Pull MySQL → Device
+              <Server className="h-4 w-4 text-indigo-600" /> Full Pull Sync Now
             </button>
           </div>
         </div>
@@ -746,13 +727,14 @@ export default function BackupSyncCenter() {
               </li>
               <li>
                 Inside <code>public_html/api/</code>, rename <code>config.example.php</code> to{' '}
-                <code>config.php</code>, enter your Hostinger MySQL credentials, and set a strong
-                random <code>api_key</code>.
+                <code>config.php</code>, enter your Hostinger MySQL credentials, set a strong
+                random <code>jwt_secret</code>, and configure <code>super_admin_user</code> /{' '}
+                <code>super_admin_pass</code>.
               </li>
               <li>
-                Open your domain in the browser, enter <code>https://yourdomain.com/api</code> and
-                your <code>api_key</code> above, click <b>Test DB</b>, and turn on{' '}
-                <b>Auto-Sync</b>!
+                Sign in with your <b>Store Code</b>, <b>Username</b>, and <b>Password</b> (or use
+                the <b>Super Admin</b> login tab to create & manage store subscriptions). Sync tokens
+                and Delta Sync activate automatically!
               </li>
             </ol>
             <div className="flex justify-end pt-2">

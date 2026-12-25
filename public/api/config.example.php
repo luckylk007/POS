@@ -1,7 +1,7 @@
 <?php
 /**
  * Rename this file to config.php on Hostinger (inside public_html/api/config.php)
- * and fill in your Hostinger MySQL database details + a strong Sync API Key.
+ * and fill in your Hostinger MySQL database details + secret keys.
  */
 
 return [
@@ -10,9 +10,13 @@ return [
     'db_user' => 'u123456789_posuser',
     'db_pass' => 'CHANGE_THIS_PASSWORD',
 
-    // Create any strong random secret string (e.g., 32 chars) and enter the exact same key in OmniPOS Settings
-    'api_key' => 'CHANGE_THIS_TO_A_LONG_SECRET_KEY',
+    // Long random secret used to sign per-user & Super Admin session tokens (keep private!)
+    'jwt_secret' => 'CHANGE_THIS_TO_A_RANDOM_64_CHAR_SECRET_KEY',
 
-    // Set to your domain in production (e.g., 'https://yourdomain.com') or '*' during setup
+    // Initial Super Admin account (hashed into `super_admins` table on first login; changeable inside Super Admin UI)
+    'super_admin_user' => 'superadmin',
+    'super_admin_pass' => 'SuperAdmin@123',
+
+    // Set to your domain in production (e.g., 'https://pos.luckkycorner.in') or '*' during setup
     'allowed_origin' => '*',
 ];

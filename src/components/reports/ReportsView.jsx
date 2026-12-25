@@ -15,7 +15,11 @@ export default function ReportsView() {
   const [profitUnlocked, setProfitUnlocked] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
-  const sales = useLiveQuery(() => db.sales.toArray(), [], []);
+  const sales = useLiveQuery(
+    () => db.sales.filter((s) => s.status !== 'voided').toArray(),
+    [],
+    []
+  );
   const products = useLiveQuery(() => db.products.toArray(), [], []);
   const variants = useLiveQuery(() => db.variants.toArray(), [], []);
 

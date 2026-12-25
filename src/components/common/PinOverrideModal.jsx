@@ -1,28 +1,44 @@
 import React, { useState } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { verifyAdminWithServer } from '../../services/mysqlSyncService';
 
 export default function PinOverrideModal({
   isOpen,
-  title = 'Admin PIN Override Required',
-  message = 'Enter an Admin PIN to authorize this restricted action.',
+  title = 'Admin Password Override Required',
+  message = 'Enter an Admin password to authorize this restricted action.',
   onCancel,
   onSuccess,
 }) {
   const { verifyAdminPin } = useApp();
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
+  const [checking, setChecking] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (verifyAdminPin(pin)) {
-      setPin('');
-      setError('');
-      onSuccess();
-    } else {
-      setError('Invalid Admin PIN. Please verify with the store owner.');
+    setChecking(true);
+    setError('');
+    try {
+      const serverCheck = await verifyAdminWithServer(pin);
+      let ok = false;
+      if (serverCheck?.fallbackLocal) {
+        ok = await verifyAdminPin(pin);
+      } else {
+        ok = Boolean(serverCheck?.ok);
+      }
+
+      if (ok) {
+        setPin('');
+        setError('');
+        onSuccess();
+      } else {
+        setError('Invalid Admin password. Please verify with the store owner.');
+      }
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -51,14 +67,13 @@ export default function PinOverrideModal({
         <form onSubmit={handleSubmit} className="space-y-3">
           <input
             type="password"
-            inputMode="numeric"
             value={pin}
             onChange={(e) => {
               setPin(e.target.value);
               setError('');
             }}
-            placeholder="Enter Admin PIN"
-            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center text-lg tracking-widest focus:border-indigo-500 focus:outline-none"
+            placeholder="Enter Admin Password"
+            className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-center text-base tracking-wider focus:border-indigo-500 focus:outline-none"
             autoFocus
           />
           {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
@@ -76,9 +91,10 @@ export default function PinOverrideModal({
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              disabled={checking}
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
-              Authorize
+              {checking ? 'Checking...' : 'Authorize'}
             </button>
           </div>
         </form>

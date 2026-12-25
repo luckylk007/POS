@@ -29,7 +29,16 @@ export default function DashboardView() {
 
   const products = useLiveQuery(() => db.products.toArray(), [], []);
   const variants = useLiveQuery(() => db.variants.toArray(), [], []);
-  const sales = useLiveQuery(() => db.sales.orderBy('createdAt').reverse().toArray(), [], []);
+  const sales = useLiveQuery(
+    () =>
+      db.sales
+        .orderBy('createdAt')
+        .reverse()
+        .filter((s) => s.status !== 'voided')
+        .toArray(),
+    [],
+    []
+  );
   const returns = useLiveQuery(() => db.saleReturns.toArray(), [], []);
   const customers = useLiveQuery(() => db.customers.toArray(), [], []);
   const suppliers = useLiveQuery(() => db.suppliers.toArray(), [], []);

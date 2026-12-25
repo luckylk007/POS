@@ -22,7 +22,11 @@ export default function EodRegisterView() {
     [],
     []
   );
-  const sales = useLiveQuery(() => db.sales.toArray(), [], []);
+  const sales = useLiveQuery(
+    () => db.sales.filter((s) => s.status !== 'voided').toArray(),
+    [],
+    []
+  );
   const returns = useLiveQuery(() => db.saleReturns.toArray(), [], []);
   const khata = useLiveQuery(() => db.khataLedger.toArray(), [], []);
 

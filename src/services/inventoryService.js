@@ -1,4 +1,4 @@
-import { db, generateId } from '../db/db';
+import { db, generateId, getOrCreateTerminalCode } from '../db/db';
 import { round2 } from '../utils/posCalculations';
 
 /**
@@ -147,9 +147,14 @@ export async function receivePurchaseOrder({
   }
 
   const now = new Date().toISOString();
-  const poCount = await db.purchases.count();
+  const term = getOrCreateTerminalCode();
   const datePart = now.slice(0, 10).replace(/-/g, '');
-  const poNumber = `${poPrefix}-${datePart}-${String(poCount + 1).padStart(4, '0')}`;
+  let poSeq = (await db.purchases.count()) + 1;
+  let poNumber = `${poPrefix}-${datePart}-${term}-${String(poSeq).padStart(4, '0')}`;
+  while (await db.purchases.where('poNumber').equals(poNumber).count()) {
+    poSeq += 1;
+    poNumber = `${poPrefix}-${datePart}-${term}-${String(poSeq).padStart(4, '0')}`;
+  }
 
   const totalAmount = round2(items.reduce((s, it) => s + Number(it.lineTotal || 0), 0));
   const paid = round2(Math.min(totalAmount, Math.max(0, Number(paidAmount || 0))));

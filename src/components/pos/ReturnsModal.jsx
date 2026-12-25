@@ -1,19 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { RotateCcw, Search, X, Printer } from 'lucide-react';
+import { RotateCcw, Search, X, Printer, Ban } from 'lucide-react';
 import { db } from '../../db/db';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
-import { processSaleReturn } from '../../services/salesService';
+import { processSaleReturn, voidSale } from '../../services/salesService';
+import PinOverrideModal from '../common/PinOverrideModal';
 
 export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
-  const { activeUser, settings, addToast } = useApp();
+  const { activeUser, isAdmin, settings, addToast } = useApp();
   const [query, setQuery] = useState('');
   const [selectedSale, setSelectedSale] = useState(null);
   const [returnDraft, setReturnDraft] = useState({});
   const [refundMode, setRefundMode] = useState('Cash');
   const [reason, setReason] = useState('Customer Return / Exchange');
   const [processing, setProcessing] = useState(false);
+  const [voidTarget, setVoidTarget] = useState(null);
+  const [voidPinOpen, setVoidPinOpen] = useState(false);
 
   const sales = useLiveQuery(() => db.sales.orderBy('createdAt').reverse().limit(100).toArray(), [], []);
 
@@ -155,12 +158,40 @@ export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
                           >
                             <Printer className="h-3.5 w-3.5" /> Print
                           </button>
-                          {s.status !== 'returned' && (
+                          {s.status !== 'returned' && s.status !== 'voided' && (
                             <button
                               onClick={() => selectSale(s)}
                               className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100"
                             >
                               Return
+                            </button>
+                          )}
+                          {s.status === 'completed' && (
+                            <button
+                              onClick={async () => {
+                                const runVoid = async () => {
+                                  const voidReason = window.prompt(
+                                    `Enter reason to void invoice ${s.invoiceNumber}:`,
+                                    'Cancelled / Wrong Entry'
+                                  );
+                                  if (!voidReason) return;
+                                  try {
+                                    await voidSale({ sale: s, reason: voidReason, user: activeUser });
+                                    addToast(`Invoice ${s.invoiceNumber} voided & stock restored.`, 'info');
+                                  } catch (err) {
+                                    addToast(err.message, 'error');
+                                  }
+                                };
+                                if (!isAdmin) {
+                                  setVoidTarget(() => runVoid);
+                                  setVoidPinOpen(true);
+                                } else {
+                                  await runVoid();
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                            >
+                              <Ban className="h-3 w-3" /> Void
                             </button>
                           )}
                         </td>
@@ -329,6 +360,21 @@ export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
           )}
         </div>
       </div>
+      <PinOverrideModal
+        isOpen={voidPinOpen}
+        title="Admin Password Required to Void Bill"
+        message="Cashiers cannot void completed invoices. Enter Admin password to approve."
+        onCancel={() => {
+          setVoidPinOpen(false);
+          setVoidTarget(null);
+        }}
+        onSuccess={() => {
+          const fn = voidTarget;
+          setVoidPinOpen(false);
+          setVoidTarget(null);
+          fn?.();
+        }}
+      />
     </div>
   );
 }

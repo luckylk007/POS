@@ -49,8 +49,29 @@ export function generateId(prefix = '') {
   return prefix ? `${prefix}_${uuid}` : uuid;
 }
 
+export function getOrCreateTerminalCode() {
+  if (typeof localStorage === 'undefined') return 'T1';
+  let code = localStorage.getItem('omnipos_terminal_code');
+  if (!code) {
+    code = 'T' + Math.random().toString(36).slice(2, 5).toUpperCase();
+    localStorage.setItem('omnipos_terminal_code', code);
+  }
+  return code;
+}
+
+export function setTerminalCode(code) {
+  const clean = String(code || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 6);
+  if (clean && typeof localStorage !== 'undefined') {
+    localStorage.setItem('omnipos_terminal_code', clean);
+  }
+  return clean || getOrCreateTerminalCode();
+}
+
 export const DEFAULT_SETTINGS = {
-  storeName: 'My Store',
+  storeName: 'LC digital solutions',
   storeTagline: '',
   storeAddress: '',
   storePhone: '',
