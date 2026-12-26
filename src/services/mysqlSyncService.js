@@ -239,6 +239,38 @@ async function applyStoreBackupConfigToLocalSettings(store, force = false) {
   localStorage.setItem(appliedKey, String(remoteUpdatedAt || Date.now()));
 }
 
+async function applyRemoteDataResetIfNeeded(store, storeId) {
+  const resetAt = Number(store?.backupConfig?.dataResetAt || 0);
+  const resetTables = Array.isArray(store?.backupConfig?.lastResetTables)
+    ? store.backupConfig.lastResetTables
+    : [];
+  if (!resetAt || resetTables.length === 0 || !storeId) return false;
+
+  const ackKey = getStoreKey('reset_ack', storeId);
+  const lastAck = Number(localStorage.getItem(ackKey) || 0);
+  if (resetAt <= lastAck) return false;
+
+  const validTables = resetTables.filter((t) => ALL_TABLES.includes(t) && t !== 'users' && t !== 'settings');
+  if (validTables.length > 0) {
+    const handles = validTables.map((t) => db[t]);
+    await db.transaction('rw', handles, async () => {
+      for (const t of validTables) {
+        await db[t].clear();
+      }
+    });
+
+    // Clear dirty keys and tombstones for reset tables so stale local data is never pushed back
+    const remainingDirty = getDirtyKeys(storeId).filter((d) => !validTables.includes(d.table));
+    localStorage.setItem(getStoreKey('dirty_keys', storeId), JSON.stringify(remainingDirty));
+    const remainingTombs = getTombstones(storeId).filter((t) => !validTables.includes(t.table));
+    localStorage.setItem(getStoreKey('tombstones', storeId), JSON.stringify(remainingTombs));
+    setLastSince(0, storeId);
+  }
+
+  localStorage.setItem(ackKey, String(resetAt));
+  return true;
+}
+
 /**
  * Authenticates a store admin against Hostinger auth.php.
  * Guarantees strict cross-store isolation: switching Store ID wipes local IndexedDB before pulling.
@@ -285,6 +317,7 @@ export async function loginStoreWithServer({ storeCode, name, password, apiBaseU
         mysqlAutoSync: res.store?.backupConfig?.mysqlAutoSync !== false,
         storeName: res.store.storeName,
       });
+      await applyRemoteDataResetIfNeeded(res.store, newStoreId);
       await applyStoreBackupConfigToLocalSettings(res.store, true);
     } finally {
       isApplyingRemotePull = false;
@@ -473,6 +506,21 @@ export async function pullDeltaFromMysql({ fullPull = false } = {}) {
     token: session.token,
     method: 'GET',
   });
+
+  let resetApplied = false;
+  isApplyingRemotePull = true;
+  try {
+    if (result.store) {
+      resetApplied = await applyRemoteDataResetIfNeeded(result.store, storeId);
+    }
+  } finally {
+    isApplyingRemotePull = false;
+  }
+
+  if (resetApplied && !fullPull) {
+    // Re-pull fresh from since=0 (e.g. to get zeroed variants after a Super Admin stock reset)
+    return pullDeltaFromMysql({ fullPull: true });
+  }
 
   const remoteData = result.data || {};
   const remoteTombs = Array.isArray(result.tombstones) ? result.tombstones : [];
@@ -734,6 +782,26 @@ export async function superAdminDeleteStore(payload) {
   const sa = getSuperAdminSession();
   if (!sa?.token) throw new Error('Super Admin not authenticated.');
   return rawApiFetch(sa.apiBaseUrl, 'superadmin.php?action=delete_store', {
+    token: sa.token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function superAdminResetStoreData(payload) {
+  const sa = getSuperAdminSession();
+  if (!sa?.token) throw new Error('Super Admin not authenticated.');
+  return rawApiFetch(sa.apiBaseUrl, 'superadmin.php?action=reset_store_data', {
+    token: sa.token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function superAdminBulkUpdateStores(payload) {
+  const sa = getSuperAdminSession();
+  if (!sa?.token) throw new Error('Super Admin not authenticated.');
+  return rawApiFetch(sa.apiBaseUrl, 'superadmin.php?action=bulk_update_stores', {
     token: sa.token,
     method: 'POST',
     body: payload,

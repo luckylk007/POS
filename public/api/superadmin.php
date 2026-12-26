@@ -168,8 +168,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sendJson(['ok' => false, 'error' => 'storeId is required.'], 400);
         }
 
+        $exStmt = $pdo->prepare('SELECT `backup_config` FROM `stores` WHERE `id` = :id LIMIT 1');
+        $exStmt->execute([':id' => $storeId]);
+        $exRow = $exStmt->fetch();
+        $existingBc = normalizeStoreBackupConfig($exRow['backup_config'] ?? null);
+
         $backupConfig = normalizeStoreBackupConfig($body['backupConfig'] ?? []);
         $backupConfig['updatedAt'] = serverNowMs();
+        $backupConfig['dataResetAt'] = $existingBc['dataResetAt'];
+        $backupConfig['lastResetTables'] = $existingBc['lastResetTables'];
 
         $stmt = $pdo->prepare(
             'UPDATE `stores` SET `backup_config` = :bc, `updated_at` = :ua WHERE `id` = :id'
@@ -181,6 +188,137 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ]);
 
         sendJson(['ok' => true, 'backupConfig' => $backupConfig, 'message' => 'Store Backup & Sync options saved.']);
+    }
+
+    if ($action === 'reset_store_data') {
+        $storeId = trim((string)($body['storeId'] ?? ''));
+        $resetReports = !empty($body['resetReports']);
+        $stockMode = (string)($body['stockMode'] ?? 'none'); // 'none' | 'zero_qty' | 'delete_all'
+        $resetPurchasesKhata = !empty($body['resetPurchasesKhata']);
+
+        if ($storeId === '') {
+            sendJson(['ok' => false, 'error' => 'storeId is required.'], 400);
+        }
+        if (!$resetReports && $stockMode === 'none' && !$resetPurchasesKhata) {
+            sendJson(['ok' => false, 'error' => 'Select at least one data section to reset.'], 400);
+        }
+
+        $stStmt = $pdo->prepare('SELECT `backup_config` FROM `stores` WHERE `id` = :id LIMIT 1');
+        $stStmt->execute([':id' => $storeId]);
+        $stRow = $stStmt->fetch();
+        if (!$stRow) {
+            sendJson(['ok' => false, 'error' => 'Store not found.'], 404);
+        }
+
+        $nowMs = serverNowMs();
+        $nowIso = gmdate('c');
+        $deleteSqlTables = [];
+        $resetJsTables = [];
+
+        if ($resetReports) {
+            array_push($deleteSqlTables, 'sales', 'sale_returns', 'held_carts', 'eod_registers');
+            array_push($resetJsTables, 'sales', 'saleReturns', 'heldCarts', 'eodRegisters');
+        }
+
+        if ($stockMode === 'zero_qty') {
+            array_push($deleteSqlTables, 'batches', 'serials', 'stock_adjustments');
+            array_push($resetJsTables, 'variants', 'batches', 'serials', 'stockAdjustments');
+        } elseif ($stockMode === 'delete_all') {
+            array_push($deleteSqlTables, 'products', 'variants', 'batches', 'serials', 'stock_adjustments');
+            array_push($resetJsTables, 'products', 'variants', 'batches', 'serials', 'stockAdjustments');
+        }
+
+        if ($resetPurchasesKhata) {
+            array_push($deleteSqlTables, 'purchases', 'customers', 'suppliers', 'khata_ledger');
+            array_push($resetJsTables, 'purchases', 'customers', 'suppliers', 'khataLedger');
+        }
+
+        $deleteSqlTables = array_values(array_unique($deleteSqlTables));
+        $resetJsTables = array_values(array_unique($resetJsTables));
+
+        $pdo->beginTransaction();
+        try {
+            if ($stockMode === 'zero_qty') {
+                $pdo->prepare('UPDATE `variants` SET `stock` = 0, `server_updated_at` = :ms WHERE `store_id` = :sid')
+                    ->execute([':ms' => $nowMs, ':sid' => $storeId]);
+            }
+
+            foreach ($deleteSqlTables as $tbl) {
+                $pdo->prepare("DELETE FROM `{$tbl}` WHERE `store_id` = :sid")->execute([':sid' => $storeId]);
+            }
+
+            $tombStmt = $pdo->prepare('DELETE FROM `sync_tombstones` WHERE `store_id` = :sid AND `table_name` = :tname');
+            foreach ($resetJsTables as $jsTbl) {
+                $tombStmt->execute([':sid' => $storeId, ':tname' => $jsTbl]);
+            }
+
+            $bc = normalizeStoreBackupConfig($stRow['backup_config'] ?? null);
+            $bc['dataResetAt'] = $nowMs;
+            $bc['lastResetTables'] = $resetJsTables;
+
+            $pdo->prepare('UPDATE `stores` SET `backup_config` = :bc, `updated_at` = :ua WHERE `id` = :id')
+                ->execute([
+                    ':bc' => json_encode($bc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    ':ua' => $nowIso,
+                    ':id' => $storeId,
+                ]);
+
+            $pdo->commit();
+            sendJson([
+                'ok' => true,
+                'resetTables' => $resetJsTables,
+                'message' => 'Selected store data reset cleanly. Store code, username & password were preserved.',
+            ]);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            sendJson(['ok' => false, 'error' => 'Store reset failed: ' . $e->getMessage()], 500);
+        }
+    }
+
+    if ($action === 'bulk_update_stores') {
+        $storeIds = is_array($body['storeIds'] ?? null) ? array_values(array_filter($body['storeIds'], 'is_string')) : [];
+        $op = (string)($body['operation'] ?? '');
+        if (empty($storeIds) || $op === '') {
+            sendJson(['ok' => false, 'error' => 'storeIds and operation are required.'], 400);
+        }
+
+        $nowIso = gmdate('c');
+        $nowMs = serverNowMs();
+        $pdo->beginTransaction();
+        try {
+            $placeholders = implode(',', array_fill(0, count($storeIds), '?'));
+            if ($op === 'activate' || $op === 'suspend') {
+                $st = $op === 'activate' ? 'active' : 'suspended';
+                $stmt = $pdo->prepare("UPDATE `stores` SET `status` = ?, `updated_at` = ? WHERE `id` IN ({$placeholders})");
+                $stmt->execute(array_merge([$st, $nowIso], $storeIds));
+            } elseif ($op === 'extend_30d' || $op === 'extend_365d') {
+                $days = $op === 'extend_365d' ? 365 : 30;
+                $newExp = gmdate('Y-m-d', strtotime("+{$days} days"));
+                $stmt = $pdo->prepare("UPDATE `stores` SET `status` = 'active', `subscription_expires_at` = ?, `updated_at` = ? WHERE `id` IN ({$placeholders})");
+                $stmt->execute(array_merge([$newExp, $nowIso], $storeIds));
+            } elseif ($op === 'lock_backup_local') {
+                $sel = $pdo->prepare("SELECT `id`, `backup_config` FROM `stores` WHERE `id` IN ({$placeholders})");
+                $sel->execute($storeIds);
+                $upd = $pdo->prepare('UPDATE `stores` SET `backup_config` = :bc, `updated_at` = :ua WHERE `id` = :id');
+                foreach ($sel->fetchAll() as $row) {
+                    $bc = normalizeStoreBackupConfig($row['backup_config'] ?? null);
+                    $bc['visibility'] = ['mysqlSync' => false, 'jsonExport' => false, 'jsonImport' => false, 'googleDrive' => false];
+                    $bc['updatedAt'] = $nowMs;
+                    $upd->execute([
+                        ':bc' => json_encode($bc, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        ':ua' => $nowIso,
+                        ':id' => $row['id'],
+                    ]);
+                }
+            } else {
+                throw new Exception('Unsupported bulk operation.');
+            }
+            $pdo->commit();
+            sendJson(['ok' => true, 'count' => count($storeIds), 'message' => 'Bulk update applied to ' . count($storeIds) . ' store(s).']);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            sendJson(['ok' => false, 'error' => 'Bulk update failed: ' . $e->getMessage()], 500);
+        }
     }
 
     if ($action === 'delete_store') {

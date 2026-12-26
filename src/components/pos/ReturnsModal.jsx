@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { RotateCcw, Search, X, Printer, Ban } from 'lucide-react';
+import { RotateCcw, Search, X, Printer, Ban, Download } from 'lucide-react';
 import { db } from '../../db/db';
 import { useApp } from '../../context/AppContext';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import { exportToCsv, formatCurrency, formatDateTime, getTodayDateStr } from '../../utils/formatters';
 import { processSaleReturn, voidSale } from '../../services/salesService';
 import PinOverrideModal from '../common/PinOverrideModal';
 
 export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
   const { activeUser, isAdmin, settings, addToast } = useApp();
   const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'completed' | 'partial_return' | 'returned' | 'voided'
+  const [modeFilter, setModeFilter] = useState('all'); // 'all' | 'Cash' | 'UPI' | 'Card' | 'Khata'
+  const [dateFilter, setDateFilter] = useState('all'); // 'all' | 'today' | 'this_month'
+  const [selectedSaleIds, setSelectedSaleIds] = useState([]);
   const [selectedSale, setSelectedSale] = useState(null);
   const [returnDraft, setReturnDraft] = useState({});
   const [refundMode, setRefundMode] = useState('Cash');
@@ -22,14 +26,50 @@ export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
 
   const filteredSales = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return sales.slice(0, 20);
-    return sales.filter(
-      (s) =>
-        s.invoiceNumber.toLowerCase().includes(q) ||
-        (s.customerName || '').toLowerCase().includes(q) ||
-        (s.customerPhone || '').toLowerCase().includes(q)
+    const today = getTodayDateStr();
+    const monthPrefix = today.slice(0, 7);
+
+    return sales
+      .filter((s) => {
+        if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+        if (dateFilter === 'today' && !(s.createdAt || '').startsWith(today)) return false;
+        if (dateFilter === 'this_month' && !(s.createdAt || '').startsWith(monthPrefix)) return false;
+        if (modeFilter !== 'all') {
+          const modes = (s.payments || []).map((p) => p.mode);
+          if (!modes.includes(modeFilter)) return false;
+        }
+        if (!q) return true;
+        return (
+          s.invoiceNumber.toLowerCase().includes(q) ||
+          (s.customerName || '').toLowerCase().includes(q) ||
+          (s.customerPhone || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, q || statusFilter !== 'all' || modeFilter !== 'all' || dateFilter !== 'all' ? 100 : 30);
+  }, [sales, query, statusFilter, modeFilter, dateFilter]);
+
+  const handleBulkExportBills = () => {
+    const list =
+      selectedSaleIds.length > 0
+        ? filteredSales.filter((s) => selectedSaleIds.includes(s.id))
+        : filteredSales;
+    if (list.length === 0) return;
+    exportToCsv(
+      `OmniPOS_Invoices_${getTodayDateStr()}.csv`,
+      ['Invoice #', 'Date', 'Customer', 'Phone', 'Subtotal', 'Tax', 'Grand Total', 'Status'],
+      list.map((s) => [
+        s.invoiceNumber,
+        formatDateTime(s.createdAt),
+        s.customerName,
+        s.customerPhone || '',
+        s.subtotal,
+        s.taxTotal,
+        s.grandTotal,
+        s.status,
+      ])
     );
-  }, [sales, query]);
+    addToast(`Exported ${list.length} invoice(s) to CSV.`, 'success');
+  };
 
   if (!isOpen) return null;
 
@@ -94,23 +134,75 @@ export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
 
         <div className="flex-1 overflow-y-auto p-6">
           {!selectedSale ? (
-            <div className="space-y-4">
-              <div className="relative">
-                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Lookup invoice by Bill # (INV-...) or Customer Phone / Name..."
-                  className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
-                  autoFocus
-                />
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Lookup invoice by Bill # or Customer Phone / Name..."
+                    className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs sm:text-sm focus:border-indigo-500 focus:outline-none"
+                    autoFocus
+                  />
+                </div>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold"
+                >
+                  <option value="all">All Status</option>
+                  <option value="completed">Completed</option>
+                  <option value="partial_return">Partial Return</option>
+                  <option value="returned">Returned</option>
+                  <option value="voided">Voided</option>
+                </select>
+                <select
+                  value={modeFilter}
+                  onChange={(e) => setModeFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold"
+                >
+                  <option value="all">All Modes</option>
+                  <option value="Cash">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Card">Card</option>
+                  <option value="Khata">Khata</option>
+                </select>
+                <select
+                  value={dateFilter}
+                  onChange={(e) => setDateFilter(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-semibold"
+                >
+                  <option value="all">All Dates</option>
+                  <option value="today">Today</option>
+                  <option value="this_month">This Month</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleBulkExportBills}
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {selectedSaleIds.length > 0 ? `CSV (${selectedSaleIds.length})` : 'Export CSV'}
+                </button>
               </div>
 
-              <div className="overflow-hidden rounded-xl border border-slate-200">
-                <table className="w-full text-left text-xs">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[600px] text-left text-xs">
                   <thead className="bg-slate-50 font-semibold uppercase text-slate-500">
                     <tr>
+                      <th className="px-3 py-2.5 w-9">
+                        <input
+                          type="checkbox"
+                          checked={filteredSales.length > 0 && filteredSales.every((s) => selectedSaleIds.includes(s.id))}
+                          onChange={() => {
+                            const all = filteredSales.length > 0 && filteredSales.every((s) => selectedSaleIds.includes(s.id));
+                            setSelectedSaleIds(all ? [] : filteredSales.map((s) => s.id));
+                          }}
+                          className="h-4 w-4 rounded"
+                        />
+                      </th>
                       <th className="px-3 py-2.5">Invoice #</th>
                       <th className="px-3 py-2.5">Date</th>
                       <th className="px-3 py-2.5">Customer</th>
@@ -122,6 +214,18 @@ export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
                   <tbody className="divide-y divide-slate-100">
                     {filteredSales.map((s) => (
                       <tr key={s.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5">
+                          <input
+                            type="checkbox"
+                            checked={selectedSaleIds.includes(s.id)}
+                            onChange={() =>
+                              setSelectedSaleIds((prev) =>
+                                prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                              )
+                            }
+                            className="h-4 w-4 rounded"
+                          />
+                        </td>
                         <td className="px-3 py-2.5 font-mono font-bold text-slate-800">
                           {s.invoiceNumber}
                         </td>
@@ -199,7 +303,7 @@ export default function ReturnsModal({ isOpen, onClose, onViewInvoice }) {
                     ))}
                     {filteredSales.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                        <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                           No matching invoices found.
                         </td>
                       </tr>

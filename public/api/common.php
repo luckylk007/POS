@@ -134,6 +134,8 @@ function defaultStoreBackupConfig() {
         'googleDriveAutoBackupEnabled' => false,
         'googleDriveAutoPruneCount' => 15,
         'updatedAt' => 0,
+        'dataResetAt' => 0,
+        'lastResetTables' => [],
     ];
 }
 
@@ -141,6 +143,9 @@ function normalizeStoreBackupConfig($raw) {
     $parsed = is_string($raw) ? json_decode($raw, true) : (is_array($raw) ? $raw : []);
     if (!is_array($parsed)) $parsed = [];
     $vis = is_array($parsed['visibility'] ?? null) ? $parsed['visibility'] : [];
+    $resetTables = is_array($parsed['lastResetTables'] ?? null)
+        ? array_values(array_filter($parsed['lastResetTables'], 'is_string'))
+        : [];
     return [
         'visibility' => [
             'mysqlSync' => !empty($vis['mysqlSync']),
@@ -156,6 +161,8 @@ function normalizeStoreBackupConfig($raw) {
         'googleDriveAutoBackupEnabled' => !empty($parsed['googleDriveAutoBackupEnabled']),
         'googleDriveAutoPruneCount' => max(1, min(100, (int)($parsed['googleDriveAutoPruneCount'] ?? 15))),
         'updatedAt' => (int)($parsed['updatedAt'] ?? 0),
+        'dataResetAt' => (int)($parsed['dataResetAt'] ?? 0),
+        'lastResetTables' => $resetTables,
     ];
 }
 

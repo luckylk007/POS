@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Calculator, Lock, Plus, Trash2, Unlock } from 'lucide-react';
+import { Calculator, Lock, Plus, Trash2, Unlock, Download } from 'lucide-react';
 import { db, generateId } from '../../db/db';
 import { useApp } from '../../context/AppContext';
-import { formatCurrency, formatDateTime, getTodayDateStr } from '../../utils/formatters';
+import { exportToCsv, formatCurrency, formatDateTime, getTodayDateStr } from '../../utils/formatters';
 import { round2 } from '../../utils/posCalculations';
 
 export default function EodRegisterView() {
@@ -16,6 +16,9 @@ export default function EodRegisterView() {
   const [expenseAmt, setExpenseAmt] = useState('');
   const [countedCashInput, setCountedCashInput] = useState('');
   const [closeNotes, setCloseNotes] = useState('');
+  const [eodStatusFilter, setEodStatusFilter] = useState('all'); // 'all' | 'open' | 'closed' | 'discrepancy'
+  const [eodDateFilter, setEodDateFilter] = useState('');
+  const [selectedEodIds, setSelectedEodIds] = useState([]);
 
   const registers = useLiveQuery(
     () => db.eodRegisters.orderBy('date').reverse().toArray(),
@@ -404,41 +407,124 @@ export default function EodRegisterView() {
         </div>
 
         {/* Past EOD Logs */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5 flex flex-col">
-          <h3 className="mb-3 font-bold text-slate-900 text-sm">Past Register Closings</h3>
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-slate-900 text-sm">Past Register Closings</h3>
+            <button
+              type="button"
+              onClick={() => {
+                const visible = registers.filter((r) => {
+                  if (eodDateFilter && !r.date.includes(eodDateFilter)) return false;
+                  if (eodStatusFilter === 'open' && r.status !== 'open') return false;
+                  if (eodStatusFilter === 'closed' && r.status !== 'closed') return false;
+                  if (eodStatusFilter === 'discrepancy' && Number(r.discrepancy || 0) === 0) return false;
+                  return true;
+                });
+                const list =
+                  selectedEodIds.length > 0
+                    ? visible.filter((r) => selectedEodIds.includes(r.id))
+                    : visible;
+                if (list.length === 0) return;
+                exportToCsv(
+                  `OmniPOS_EOD_${today}.csv`,
+                  ['Date', 'Status', 'Opening', 'Expected', 'Actual', 'Discrepancy', 'Notes'],
+                  list.map((r) => [
+                    r.date,
+                    r.status,
+                    r.openingCash,
+                    r.expectedCash,
+                    r.actualCountedCash ?? '',
+                    r.discrepancy ?? 0,
+                    r.notes || '',
+                  ])
+                );
+                addToast(`Exported ${list.length} EOD register(s).`, 'success');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+            >
+              <Download className="h-3 w-3" /> {selectedEodIds.length > 0 ? `CSV (${selectedEodIds.length})` : 'Export CSV'}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="month"
+              value={eodDateFilter}
+              onChange={(e) => setEodDateFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2 py-1"
+            />
+            <select
+              value={eodStatusFilter}
+              onChange={(e) => setEodStatusFilter(e.target.value)}
+              className="rounded-lg border border-slate-300 px-2 py-1 font-semibold"
+            >
+              <option value="all">All Closings</option>
+              <option value="open">Open</option>
+              <option value="closed">Closed</option>
+              <option value="discrepancy">Mismatch Only</option>
+            </select>
+            {eodDateFilter && (
+              <button
+                type="button"
+                onClick={() => setEodDateFilter('')}
+                className="text-[11px] font-semibold text-indigo-600 hover:underline"
+              >
+                All Months
+              </button>
+            )}
+          </div>
           <div className="flex-1 overflow-y-auto space-y-2">
-            {registers.map((r) => (
-              <div key={r.id} className="rounded-xl border border-slate-200 p-3 text-xs space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">{r.date}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                      r.status === 'open'
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {r.status}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Expected: {formatCurrency(r.expectedCash, sym)}</span>
-                  <span>
-                    Actual:{' '}
-                    {r.actualCountedCash !== null
-                      ? formatCurrency(r.actualCountedCash, sym)
-                      : '—'}
-                  </span>
-                </div>
-                {r.status === 'closed' && (
-                  <div
-                    className={`font-semibold ${
-                      r.discrepancy === 0 ? 'text-emerald-700' : 'text-rose-600'
-                    }`}
-                  >
-                    Discrepancy: {formatCurrency(r.discrepancy, sym)}
+            {registers
+              .filter((r) => {
+                if (eodDateFilter && !r.date.includes(eodDateFilter)) return false;
+                if (eodStatusFilter === 'open' && r.status !== 'open') return false;
+                if (eodStatusFilter === 'closed' && r.status !== 'closed') return false;
+                if (eodStatusFilter === 'discrepancy' && Number(r.discrepancy || 0) === 0) return false;
+                return true;
+              })
+              .map((r) => (
+              <div key={r.id} className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 text-xs">
+                <input
+                  type="checkbox"
+                  checked={selectedEodIds.includes(r.id)}
+                  onChange={() =>
+                    setSelectedEodIds((prev) =>
+                      prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id]
+                    )
+                  }
+                  className="mt-0.5 h-3.5 w-3.5 rounded shrink-0"
+                />
+                <div className="flex-1 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900">{r.date}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        r.status === 'open'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {r.status}
+                    </span>
                   </div>
-                )}
+                  <div className="flex justify-between text-slate-600">
+                    <span>Expected: {formatCurrency(r.expectedCash, sym)}</span>
+                    <span>
+                      Actual:{' '}
+                      {r.actualCountedCash !== null
+                        ? formatCurrency(r.actualCountedCash, sym)
+                        : '—'}
+                    </span>
+                  </div>
+                  {r.status === 'closed' && (
+                    <div
+                      className={`font-semibold ${
+                        r.discrepancy === 0 ? 'text-emerald-700' : 'text-rose-600'
+                      }`}
+                    >
+                      Discrepancy: {formatCurrency(r.discrepancy, sym)}
+                    </div>
+                  )}
+                </div>
               </div>
             ))}
             {registers.length === 0 && (

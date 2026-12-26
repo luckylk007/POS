@@ -33,6 +33,7 @@ export default function PosBillingView() {
 
   const [search, setSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState('ALL');
+  const [inStockOnly, setInStockOnly] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
 
   const [cart, setCart] = useState([]);
@@ -109,6 +110,9 @@ export default function PosBillingView() {
         if (selectedTag !== 'ALL' && !(product.categories || []).includes(selectedTag)) {
           return false;
         }
+        if (inStockOnly && Number(variant.stock || 0) <= 0) {
+          return false;
+        }
         if (!q) return true;
         return (
           product.name.toLowerCase().includes(q) ||
@@ -119,7 +123,7 @@ export default function PosBillingView() {
           (product.categories || []).some((c) => c.toLowerCase().includes(q))
         );
       });
-  }, [variants, productMap, search, selectedTag]);
+  }, [variants, productMap, search, selectedTag, inStockOnly]);
 
   const totals = useMemo(
     () => calculateCartTotals(cart, cartDiscountType, cartDiscountValue),
@@ -546,8 +550,18 @@ export default function PosBillingView() {
           )}
         </div>
 
-        {/* Category Tag Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {/* Category Tag Pills & Stock Filter */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+          <button
+            onClick={() => setInStockOnly((v) => !v)}
+            className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
+              inStockOnly
+                ? 'bg-emerald-600 text-white'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            In Stock Only
+          </button>
           <button
             onClick={() => setSelectedTag('ALL')}
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition ${
@@ -1213,9 +1227,25 @@ export default function PosBillingView() {
           <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900">Parked / Held Bills ({heldCarts.length})</h3>
-              <button onClick={() => setHeldModalOpen(false)}>
-                <X className="h-5 w-5 text-slate-400" />
-              </button>
+              <div className="flex items-center gap-2">
+                {heldCarts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (window.confirm(`Clear all ${heldCarts.length} held bills?`)) {
+                        await db.heldCarts.clear();
+                        addToast('Cleared all held bills.', 'info');
+                      }
+                    }}
+                    className="rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                  >
+                    Clear All
+                  </button>
+                )}
+                <button onClick={() => setHeldModalOpen(false)}>
+                  <X className="h-5 w-5 text-slate-400" />
+                </button>
+              </div>
             </div>
             <div className="max-h-72 overflow-y-auto space-y-2">
               {heldCarts.map((hc) => (

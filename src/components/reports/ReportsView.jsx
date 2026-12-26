@@ -67,6 +67,8 @@ export default function ReportsView() {
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [printingPdf, setPrintingPdf] = useState(false);
+  const [reportSearch, setReportSearch] = useState('');
+  const [gstRateFilter, setGstRateFilter] = useState('ALL');
 
   const sales = useLiveQuery(
     () => db.sales.filter((s) => s.status !== 'voided').toArray(),
@@ -243,8 +245,13 @@ export default function ReportsView() {
         const marginPct = r.revenue > 0 ? round2((profit / r.revenue) * 100) : 0;
         return { ...r, profit, marginPct };
       })
+      .filter((r) => {
+        const q = reportSearch.trim().toLowerCase();
+        if (!q) return true;
+        return r.name.toLowerCase().includes(q) || (r.variantName || '').toLowerCase().includes(q);
+      })
       .sort((a, b) => b.profit - a.profit);
-  }, [filteredSales]);
+  }, [filteredSales, reportSearch]);
 
   const profitTotals = useMemo(() => {
     const agg = profitRows.reduce(
@@ -293,8 +300,13 @@ export default function ReportsView() {
           stockValue: round2(Number(v.stock) * Number(v.costPrice || 0)),
           lastSold: lastTs ? formatDate(new Date(lastTs).toISOString()) : 'Never Sold',
         };
+      })
+      .filter((r) => {
+        const q = reportSearch.trim().toLowerCase();
+        if (!q) return true;
+        return r.name.toLowerCase().includes(q) || (r.sku || '').toLowerCase().includes(q);
       });
-  }, [variants, productMap, sales, deadDays]);
+  }, [variants, productMap, sales, deadDays, reportSearch]);
 
   const deadTotals = useMemo(
     () =>
@@ -324,8 +336,13 @@ export default function ReportsView() {
           unit: p?.baseUnit || 'Pcs',
         };
       })
-      .filter((r) => r.stock <= r.threshold);
-  }, [variants, productMap]);
+      .filter((r) => {
+        if (r.stock > r.threshold) return false;
+        const q = reportSearch.trim().toLowerCase();
+        if (!q) return true;
+        return r.name.toLowerCase().includes(q) || (r.sku || '').toLowerCase().includes(q);
+      });
+  }, [variants, productMap, reportSearch]);
 
   // 5. Tax / GST Summary + Grand Totals
   const gstRows = useMemo(() => {
@@ -346,8 +363,9 @@ export default function ReportsView() {
         cgst: round2(r.totalTax / 2),
         sgst: round2(r.totalTax / 2),
       }))
+      .filter((r) => gstRateFilter === 'ALL' || String(r.rate) === gstRateFilter)
       .sort((a, b) => a.rate - b.rate);
-  }, [filteredSales]);
+  }, [filteredSales, gstRateFilter]);
 
   const gstTotals = useMemo(
     () =>
@@ -655,7 +673,7 @@ export default function ReportsView() {
       )}
 
       {reportTab === 'dead' && (
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-slate-700">Unsold for at least (days):</span>
           <input
             type="number"
@@ -664,6 +682,41 @@ export default function ReportsView() {
             onChange={(e) => setDeadDays(Number(e.target.value || 1))}
             className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-sm font-bold"
           />
+          <input
+            type="text"
+            value={reportSearch}
+            onChange={(e) => setReportSearch(e.target.value)}
+            placeholder="Filter by item or SKU..."
+            className="flex-1 min-w-[180px] max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+          />
+        </div>
+      )}
+
+      {(reportTab === 'profit' || reportTab === 'low' || reportTab === 'gst') && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {(reportTab === 'profit' || reportTab === 'low') && (
+            <input
+              type="text"
+              value={reportSearch}
+              onChange={(e) => setReportSearch(e.target.value)}
+              placeholder="Filter items / SKU..."
+              className="w-full sm:w-72 rounded-xl border border-slate-300 bg-white px-3 py-1.5"
+            />
+          )}
+          {reportTab === 'gst' && (
+            <select
+              value={gstRateFilter}
+              onChange={(e) => setGstRateFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-semibold"
+            >
+              <option value="ALL">All GST Slabs</option>
+              <option value="0">0% GST</option>
+              <option value="5">5% GST</option>
+              <option value="12">12% GST</option>
+              <option value="18">18% GST</option>
+              <option value="28">28% GST</option>
+            </select>
+          )}
         </div>
       )}
 

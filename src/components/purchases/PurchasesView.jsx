@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Truck, Plus, AlertTriangle, Trash2, CheckCircle2 } from 'lucide-react';
-import { db } from '../../db/db';
+import { Truck, Plus, AlertTriangle, Trash2, CheckCircle2, Search, Download } from 'lucide-react';
+import { db, generateId } from '../../db/db';
 import { useApp } from '../../context/AppContext';
-import { formatCurrency, formatDateTime } from '../../utils/formatters';
+import { exportToCsv, formatCurrency, formatDateTime, getTodayDateStr } from '../../utils/formatters';
 import { round2 } from '../../utils/posCalculations';
 import { receivePurchaseOrder } from '../../services/inventoryService';
 
@@ -17,6 +17,13 @@ export default function PurchasesView() {
   const [paymentMode, setPaymentMode] = useState('Cash');
   const [poItems, setPoItems] = useState([]);
   const [saving, setSaving] = useState(false);
+
+  // History filters & bulk actions
+  const [poSearch, setPoSearch] = useState('');
+  const [poSupplierFilter, setPoSupplierFilter] = useState('ALL');
+  const [poStatusFilter, setPoStatusFilter] = useState('all'); // 'all' | 'due' | 'paid'
+  const [poDateFilter, setPoDateFilter] = useState('all'); // 'all' | 'today' | 'this_month'
+  const [selectedPoIds, setSelectedPoIds] = useState([]);
 
   const products = useLiveQuery(() => db.products.toArray(), [], []);
   const variants = useLiveQuery(() => db.variants.toArray(), [], []);
@@ -40,6 +47,99 @@ export default function PurchasesView() {
       return Number(v.stock) <= threshold;
     });
   }, [variants, productMap]);
+
+  const filteredPurchases = useMemo(() => {
+    const q = poSearch.trim().toLowerCase();
+    const today = getTodayDateStr();
+    const monthPrefix = today.slice(0, 7);
+    return purchases.filter((po) => {
+      if (poSupplierFilter !== 'ALL' && (po.supplierName || '') !== poSupplierFilter) return false;
+      if (poStatusFilter === 'due' && Number(po.balanceDue || 0) <= 0) return false;
+      if (poStatusFilter === 'paid' && Number(po.balanceDue || 0) > 0) return false;
+      if (poDateFilter === 'today' && !(po.createdAt || '').startsWith(today)) return false;
+      if (poDateFilter === 'this_month' && !(po.createdAt || '').startsWith(monthPrefix)) return false;
+      if (!q) return true;
+      return (
+        (po.poNumber || '').toLowerCase().includes(q) ||
+        (po.supplierName || '').toLowerCase().includes(q) ||
+        (po.invoiceRef || '').toLowerCase().includes(q)
+      );
+    });
+  }, [purchases, poSearch, poSupplierFilter, poStatusFilter, poDateFilter]);
+
+  const handleBulkExportPos = () => {
+    const list =
+      selectedPoIds.length > 0
+        ? filteredPurchases.filter((p) => selectedPoIds.includes(p.id))
+        : filteredPurchases;
+    if (list.length === 0) return;
+    exportToCsv(
+      `OmniPOS_Purchases_${getTodayDateStr()}.csv`,
+      ['PO Number', 'Date', 'Supplier', 'Invoice Ref', 'Total', 'Paid', 'Balance Due'],
+      list.map((p) => [
+        p.poNumber,
+        formatDateTime(p.createdAt),
+        p.supplierName,
+        p.invoiceRef || '',
+        p.totalAmount,
+        p.paidAmount,
+        p.balanceDue,
+      ])
+    );
+    addToast(`Exported ${list.length} PO(s) to CSV.`, 'success');
+  };
+
+  const handleBulkMarkPaid = async () => {
+    const dueList = filteredPurchases.filter(
+      (p) => selectedPoIds.includes(p.id) && Number(p.balanceDue || 0) > 0
+    );
+    if (dueList.length === 0) {
+      addToast('No unpaid POs in your selection.', 'info');
+      return;
+    }
+    const now = new Date().toISOString();
+    await db.transaction('rw', [db.purchases, db.suppliers, db.khataLedger], async () => {
+      for (const po of dueList) {
+        const due = round2(Number(po.balanceDue || 0));
+        await db.purchases.update(po.id, {
+          paidAmount: round2(Number(po.paidAmount || 0) + due),
+          balanceDue: 0,
+        });
+        if (po.supplierId) {
+          const sup = await db.suppliers.get(po.supplierId);
+          if (sup) {
+            const nextBal = round2(Number(sup.payableBalance || 0) - due);
+            await db.suppliers.update(sup.id, { payableBalance: nextBal, updatedAt: now });
+            await db.khataLedger.put({
+              id: generateId('kht'),
+              partyType: 'supplier',
+              partyId: sup.id,
+              partyName: sup.name,
+              type: 'payment_made',
+              amount: due,
+              balanceAfter: nextBal,
+              paymentMode: 'Cash',
+              referenceId: po.id,
+              referenceNumber: po.poNumber,
+              notes: `Bulk PO Settlement (${po.poNumber})`,
+              createdAt: now,
+              createdBy: activeUser?.name || 'Admin',
+            });
+          }
+        }
+      }
+    });
+    setSelectedPoIds([]);
+    addToast(`Marked ${dueList.length} PO(s) fully paid.`, 'success');
+  };
+
+  const handleBulkDeletePos = async () => {
+    if (selectedPoIds.length === 0) return;
+    if (!window.confirm(`Delete ${selectedPoIds.length} selected purchase record(s)?`)) return;
+    await db.purchases.bulkDelete(selectedPoIds);
+    setSelectedPoIds([]);
+    addToast(`Deleted ${selectedPoIds.length} purchase record(s).`, 'info');
+  };
 
   const addVariantToPo = (variantId) => {
     const v = variants.find((x) => x.id === variantId);
@@ -433,75 +533,201 @@ export default function PurchasesView() {
           </div>
         </form>
       ) : (
-        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-          {/* Mobile Cards (< md) */}
-          <div className="md:hidden divide-y divide-slate-100">
-            {purchases.map((po) => (
-              <div key={po.id} className="p-3.5 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold text-slate-900">{po.poNumber}</span>
-                  <span className="text-[11px] text-slate-500">{formatDateTime(po.createdAt)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">{po.supplierName}</span>
-                  <span className="text-slate-500">{po.items?.length || 0} line(s)</span>
-                </div>
-                <div className="flex items-center justify-between pt-1">
-                  <span>Total: <b>{formatCurrency(po.totalAmount, sym)}</b></span>
-                  <span className="text-emerald-700">Paid: <b>{formatCurrency(po.paidAmount, sym)}</b></span>
-                  <span className="font-bold text-rose-600">Due: {formatCurrency(po.balanceDue, sym)}</span>
-                </div>
+        <div className="flex flex-1 flex-col gap-3 overflow-hidden">
+          {/* Purchase History Filters & Bulk Action Bar */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={poSearch}
+                  onChange={(e) => setPoSearch(e.target.value)}
+                  placeholder="Search PO #, supplier, ref..."
+                  className="w-full rounded-xl border border-slate-300 py-1.5 pl-8 pr-3"
+                />
               </div>
-            ))}
-            {purchases.length === 0 && (
-              <div className="px-4 py-12 text-center text-slate-400">
-                No purchase orders recorded yet.
+              <select
+                value={poSupplierFilter}
+                onChange={(e) => setPoSupplierFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="ALL">All Suppliers</option>
+                {Array.from(new Set(purchases.map((p) => p.supplierName).filter(Boolean))).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={poStatusFilter}
+                onChange={(e) => setPoStatusFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="all">All Status</option>
+                <option value="due">Balance Due</option>
+                <option value="paid">Fully Paid</option>
+              </select>
+              <select
+                value={poDateFilter}
+                onChange={(e) => setPoDateFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="all">All Dates</option>
+                <option value="today">Today</option>
+                <option value="this_month">This Month</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleBulkExportPos}
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white"
+              >
+                <Download className="h-3.5 w-3.5" /> CSV
+              </button>
+            </div>
+
+            {selectedPoIds.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs">
+                <span className="font-bold text-indigo-950">{selectedPoIds.length} PO(s) selected</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleBulkMarkPaid}
+                    className="rounded-lg bg-emerald-600 px-3 py-1 font-bold text-white"
+                  >
+                    Mark Balance Paid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkExportPos}
+                    className="rounded-lg bg-slate-900 px-3 py-1 font-bold text-white"
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeletePos}
+                    className="rounded-lg bg-rose-600 px-3 py-1 font-bold text-white"
+                  >
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPoIds([])}
+                    className="px-2 py-1 font-semibold text-slate-600"
+                  >
+                    Clear
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
-          <table className="hidden md:table w-full text-left text-xs">
-            <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3">PO Number</th>
-                <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Supplier</th>
-                <th className="px-4 py-3">Items</th>
-                <th className="px-4 py-3 text-right">Total</th>
-                <th className="px-4 py-3 text-right">Paid</th>
-                <th className="px-4 py-3 text-right">Balance Due</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {purchases.map((po) => (
-                <tr key={po.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 font-mono font-bold text-slate-900">{po.poNumber}</td>
-                  <td className="px-4 py-3 text-slate-500">{formatDateTime(po.createdAt)}</td>
-                  <td className="px-4 py-3">
-                    <div className="font-semibold">{po.supplierName}</div>
-                    {po.invoiceRef && <div className="text-slate-400">Ref: {po.invoiceRef}</div>}
-                  </td>
-                  <td className="px-4 py-3">{po.items?.length || 0} line(s)</td>
-                  <td className="px-4 py-3 text-right font-bold">
-                    {formatCurrency(po.totalAmount, sym)}
-                  </td>
-                  <td className="px-4 py-3 text-right text-emerald-700">
-                    {formatCurrency(po.paidAmount, sym)}
-                  </td>
-                  <td className="px-4 py-3 text-right font-semibold text-rose-600">
-                    {formatCurrency(po.balanceDue, sym)}
-                  </td>
-                </tr>
+          <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            {/* Mobile Cards (< md) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredPurchases.map((po) => (
+                <div key={po.id} className="flex items-start gap-2.5 p-3.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={selectedPoIds.includes(po.id)}
+                    onChange={() =>
+                      setSelectedPoIds((prev) =>
+                        prev.includes(po.id) ? prev.filter((x) => x !== po.id) : [...prev, po.id]
+                      )
+                    }
+                    className="mt-1 h-4 w-4 rounded shrink-0"
+                  />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-bold text-slate-900">{po.poNumber}</span>
+                      <span className="text-[11px] text-slate-500">{formatDateTime(po.createdAt)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-800">{po.supplierName}</span>
+                      <span className="text-slate-500">{po.items?.length || 0} line(s)</span>
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <span>Total: <b>{formatCurrency(po.totalAmount, sym)}</b></span>
+                      <span className="text-emerald-700">Paid: <b>{formatCurrency(po.paidAmount, sym)}</b></span>
+                      <span className="font-bold text-rose-600">Due: {formatCurrency(po.balanceDue, sym)}</span>
+                    </div>
+                  </div>
+                </div>
               ))}
-              {purchases.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
-                    No purchase orders recorded yet.
-                  </td>
-                </tr>
+              {filteredPurchases.length === 0 && (
+                <div className="px-4 py-12 text-center text-slate-400">
+                  No matching purchase orders found.
+                </div>
               )}
-            </tbody>
-          </table>
+            </div>
+
+            <table className="hidden md:table w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      checked={filteredPurchases.length > 0 && filteredPurchases.every((p) => selectedPoIds.includes(p.id))}
+                      onChange={() => {
+                        const all = filteredPurchases.length > 0 && filteredPurchases.every((p) => selectedPoIds.includes(p.id));
+                        setSelectedPoIds(all ? [] : filteredPurchases.map((p) => p.id));
+                      }}
+                      className="h-4 w-4 rounded"
+                    />
+                  </th>
+                  <th className="px-4 py-3">PO Number</th>
+                  <th className="px-4 py-3">Date</th>
+                  <th className="px-4 py-3">Supplier</th>
+                  <th className="px-4 py-3">Items</th>
+                  <th className="px-4 py-3 text-right">Total</th>
+                  <th className="px-4 py-3 text-right">Paid</th>
+                  <th className="px-4 py-3 text-right">Balance Due</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredPurchases.map((po) => (
+                  <tr key={po.id} className="hover:bg-slate-50">
+                    <td className="px-3 py-3">
+                      <input
+                        type="checkbox"
+                        checked={selectedPoIds.includes(po.id)}
+                        onChange={() =>
+                          setSelectedPoIds((prev) =>
+                            prev.includes(po.id) ? prev.filter((x) => x !== po.id) : [...prev, po.id]
+                          )
+                        }
+                        className="h-4 w-4 rounded"
+                      />
+                    </td>
+                    <td className="px-4 py-3 font-mono font-bold text-slate-900">{po.poNumber}</td>
+                    <td className="px-4 py-3 text-slate-500">{formatDateTime(po.createdAt)}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold">{po.supplierName}</div>
+                      {po.invoiceRef && <div className="text-slate-400">Ref: {po.invoiceRef}</div>}
+                    </td>
+                    <td className="px-4 py-3">{po.items?.length || 0} line(s)</td>
+                    <td className="px-4 py-3 text-right font-bold">
+                      {formatCurrency(po.totalAmount, sym)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-emerald-700">
+                      {formatCurrency(po.paidAmount, sym)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold text-rose-600">
+                      {formatCurrency(po.balanceDue, sym)}
+                    </td>
+                  </tr>
+                ))}
+                {filteredPurchases.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-12 text-center text-slate-400">
+                      No matching purchase orders found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

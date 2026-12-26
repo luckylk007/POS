@@ -12,10 +12,12 @@ import {
   Cpu,
   Package,
   SlidersHorizontal,
+  Download,
+  Tag,
 } from 'lucide-react';
 import { db } from '../../db/db';
 import { useApp } from '../../context/AppContext';
-import { daysUntil, formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
+import { daysUntil, exportToCsv, formatCurrency, formatDate, formatDateTime } from '../../utils/formatters';
 import ProductFormModal from './ProductFormModal';
 import BarcodePrintModal from './BarcodePrintModal';
 import StockAdjustmentModal from './StockAdjustmentModal';
@@ -26,7 +28,25 @@ export default function InventoryView() {
   const [subTab, setSubTab] = useState('catalog'); // 'catalog' | 'batches' | 'serials' | 'adjustments'
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
-  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [selectedBrand, setSelectedBrand] = useState('ALL');
+  const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
+  const [taxFilter, setTaxFilter] = useState('ALL');
+  const [trackingFilter, setTrackingFilter] = useState('ALL'); // 'ALL' | 'batch' | 'serial'
+
+  const [selectedVarIds, setSelectedVarIds] = useState([]);
+  const [bulkTag, setBulkTag] = useState('');
+  const [bulkTaxRate, setBulkTaxRate] = useState('18');
+
+  const [batchSearch, setBatchSearch] = useState('');
+  const [batchStatus, setBatchStatus] = useState('all'); // 'all' | 'expired' | 'expiring_30d' | 'fresh'
+  const [selectedBatchIds, setSelectedBatchIds] = useState([]);
+
+  const [serialSearch, setSerialSearch] = useState('');
+  const [serialStatus, setSerialStatus] = useState('all');
+  const [selectedSerialIds, setSelectedSerialIds] = useState([]);
+
+  const [adjSearch, setAdjSearch] = useState('');
+  const [adjReason, setAdjReason] = useState('ALL');
 
   const [formOpen, setFormOpen] = useState(false);
   const [editProduct, setEditProduct] = useState(null);
@@ -64,6 +84,14 @@ export default function InventoryView() {
     return Array.from(set).sort();
   }, [products]);
 
+  const allBrands = useMemo(() => {
+    const set = new Set();
+    for (const p of products) {
+      if (p.brand && p.brand.trim()) set.add(p.brand.trim());
+    }
+    return Array.from(set).sort();
+  }, [products]);
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return variants
@@ -73,8 +101,21 @@ export default function InventoryView() {
         if (selectedCategory !== 'ALL' && !(product.categories || []).includes(selectedCategory)) {
           return false;
         }
+        if (selectedBrand !== 'ALL' && (product.brand || '').trim() !== selectedBrand) {
+          return false;
+        }
+        if (taxFilter !== 'ALL' && String(Number(product.taxRate || 0)) !== taxFilter) {
+          return false;
+        }
+        if (trackingFilter === 'batch' && !product.trackBatchExpiry) return false;
+        if (trackingFilter === 'serial' && !product.trackSerial) return false;
+
         const threshold = Number(variant.minStockThreshold ?? product.minStockThreshold ?? 5);
-        if (lowStockOnly && Number(variant.stock) > threshold) return false;
+        const st = Number(variant.stock || 0);
+        if (stockFilter === 'low_stock' && st > threshold) return false;
+        if (stockFilter === 'out_of_stock' && st > 0) return false;
+        if (stockFilter === 'in_stock' && st <= 0) return false;
+
         if (!q) return true;
         return (
           product.name.toLowerCase().includes(q) ||
@@ -88,7 +129,108 @@ export default function InventoryView() {
           )
         );
       });
-  }, [variants, productMap, search, selectedCategory, lowStockOnly]);
+  }, [variants, productMap, search, selectedCategory, selectedBrand, taxFilter, trackingFilter, stockFilter]);
+
+  const allFilteredVarSelected =
+    rows.length > 0 && rows.every((r) => selectedVarIds.includes(r.variant.id));
+
+  const toggleSelectVar = (id) => {
+    setSelectedVarIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAllVars = () => {
+    if (allFilteredVarSelected) {
+      setSelectedVarIds((prev) => prev.filter((id) => !rows.some((r) => r.variant.id === id)));
+    } else {
+      const next = new Set(selectedVarIds);
+      rows.forEach((r) => next.add(r.variant.id));
+      setSelectedVarIds(Array.from(next));
+    }
+  };
+
+  const selectedProductIds = useMemo(() => {
+    const set = new Set();
+    for (const r of rows) {
+      if (selectedVarIds.includes(r.variant.id)) set.add(r.product.id);
+    }
+    return Array.from(set);
+  }, [rows, selectedVarIds]);
+
+  const handleBulkAddTag = async () => {
+    const tag = bulkTag.trim();
+    if (!tag || selectedProductIds.length === 0) return;
+    await db.transaction('rw', [db.products], async () => {
+      for (const pid of selectedProductIds) {
+        const p = await db.products.get(pid);
+        if (!p) continue;
+        const nextCats = Array.from(new Set([...(p.categories || []), tag]));
+        await db.products.update(pid, { categories: nextCats, updatedAt: new Date().toISOString() });
+      }
+    });
+    setBulkTag('');
+    addToast(`Added tag "${tag}" to ${selectedProductIds.length} product(s).`, 'success');
+  };
+
+  const handleBulkUpdateGst = async () => {
+    if (selectedProductIds.length === 0) return;
+    const rate = Number(bulkTaxRate || 0);
+    await db.transaction('rw', [db.products], async () => {
+      for (const pid of selectedProductIds) {
+        await db.products.update(pid, { taxRate: rate, updatedAt: new Date().toISOString() });
+      }
+    });
+    addToast(`Updated GST to ${rate}% for ${selectedProductIds.length} product(s).`, 'success');
+  };
+
+  const handleBulkZeroStock = async () => {
+    if (selectedVarIds.length === 0) return;
+    if (!window.confirm(`Set stock to 0 for ${selectedVarIds.length} selected variant(s)?`)) return;
+    const now = new Date().toISOString();
+    await db.transaction('rw', [db.variants], async () => {
+      for (const vid of selectedVarIds) {
+        await db.variants.update(vid, { stock: 0, updatedAt: now });
+      }
+    });
+    setSelectedVarIds([]);
+    addToast(`Zeroed stock on ${selectedVarIds.length} variant(s).`, 'info');
+  };
+
+  const handleBulkDeleteProducts = async () => {
+    if (selectedProductIds.length === 0) return;
+    if (!window.confirm(`Delete ${selectedProductIds.length} selected product(s) and all their variants/batches/serials?`)) return;
+    await db.transaction('rw', [db.products, db.variants, db.batches, db.serials], async () => {
+      for (const pid of selectedProductIds) {
+        await db.products.delete(pid);
+        await db.variants.where('productId').equals(pid).delete();
+        await db.batches.where('productId').equals(pid).delete();
+        await db.serials.where('productId').equals(pid).delete();
+      }
+    });
+    setSelectedVarIds([]);
+    addToast(`Deleted ${selectedProductIds.length} product(s).`, 'info');
+  };
+
+  const handleBulkExportCsv = () => {
+    const picked = rows.filter((r) => selectedVarIds.includes(r.variant.id));
+    if (picked.length === 0) return;
+    exportToCsv(
+      `OmniPOS_Selected_Catalog.csv`,
+      ['Product', 'Variant', 'Brand', 'Categories', 'SKU', 'Barcode', 'GST %', 'Retail Price', 'Stock', 'Unit'],
+      picked.map(({ product, variant }) => [
+        product.name,
+        variant.variantName,
+        product.brand || '',
+        (product.categories || []).join('|'),
+        variant.sku,
+        variant.barcode,
+        product.taxRate,
+        variant.retailPrice,
+        variant.stock,
+        product.baseUnit,
+      ])
+    );
+    addToast(`Exported ${picked.length} item(s) to CSV.`, 'success');
+  };
 
   const lowStockCount = useMemo(() => {
     return variants.filter((v) => {
@@ -110,6 +252,86 @@ export default function InventoryView() {
       return d !== null && d <= 30;
     }).length;
   }, [expiringBatches]);
+
+  const filteredBatches = useMemo(() => {
+    const q = batchSearch.trim().toLowerCase();
+    return expiringBatches.filter((b) => {
+      const p = productMap.get(b.productId);
+      const v = variantMap.get(b.variantId);
+      const days = daysUntil(b.expiryDate);
+      const expired = days !== null && days < 0;
+      const expiringSoon = days !== null && days >= 0 && days <= 30;
+      if (batchStatus === 'expired' && !expired) return false;
+      if (batchStatus === 'expiring_30d' && !expiringSoon) return false;
+      if (batchStatus === 'fresh' && (expired || expiringSoon)) return false;
+      if (!q) return true;
+      return (
+        (b.batchNumber || '').toLowerCase().includes(q) ||
+        (p?.name || '').toLowerCase().includes(q) ||
+        (v?.variantName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [expiringBatches, productMap, variantMap, batchSearch, batchStatus]);
+
+  const filteredSerials = useMemo(() => {
+    const q = serialSearch.trim().toLowerCase();
+    return serials.filter((s) => {
+      if (serialStatus !== 'all' && s.status !== serialStatus) return false;
+      if (!q) return true;
+      const p = productMap.get(s.productId);
+      return (
+        (s.serialNumber || '').toLowerCase().includes(q) ||
+        (p?.name || '').toLowerCase().includes(q)
+      );
+    });
+  }, [serials, productMap, serialSearch, serialStatus]);
+
+  const adjReasons = useMemo(() => {
+    const set = new Set(adjustments.map((a) => a.reasonCode).filter(Boolean));
+    return Array.from(set).sort();
+  }, [adjustments]);
+
+  const filteredAdjustments = useMemo(() => {
+    const q = adjSearch.trim().toLowerCase();
+    return adjustments.filter((a) => {
+      if (adjReason !== 'ALL' && a.reasonCode !== adjReason) return false;
+      if (!q) return true;
+      return (
+        (a.productName || '').toLowerCase().includes(q) ||
+        (a.variantName || '').toLowerCase().includes(q) ||
+        (a.notes || '').toLowerCase().includes(q)
+      );
+    });
+  }, [adjustments, adjSearch, adjReason]);
+
+  const handleBulkRemoveBatches = async () => {
+    if (selectedBatchIds.length === 0) return;
+    if (!window.confirm(`Write off & delete ${selectedBatchIds.length} selected batch(es)? Remaining batch qty will be deducted from variant stock.`)) return;
+    await db.transaction('rw', [db.batches, db.variants], async () => {
+      for (const bid of selectedBatchIds) {
+        const b = await db.batches.get(bid);
+        if (!b) continue;
+        const v = await db.variants.get(b.variantId);
+        if (v) {
+          await db.variants.update(v.id, {
+            stock: Math.max(0, Number(v.stock || 0) - Number(b.quantity || 0)),
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        await db.batches.delete(bid);
+      }
+    });
+    setSelectedBatchIds([]);
+    addToast(`Removed ${selectedBatchIds.length} batch(es).`, 'info');
+  };
+
+  const handleBulkDeleteSerials = async () => {
+    if (selectedSerialIds.length === 0) return;
+    if (!window.confirm(`Delete ${selectedSerialIds.length} selected serial(s)?`)) return;
+    await db.serials.bulkDelete(selectedSerialIds);
+    setSelectedSerialIds([]);
+    addToast(`Deleted ${selectedSerialIds.length} serial(s).`, 'info');
+  };
 
   const executeDeleteProduct = async (product) => {
     await db.transaction('rw', [db.products, db.variants, db.batches, db.serials], async () => {
@@ -212,42 +434,204 @@ export default function InventoryView() {
 
       {subTab === 'catalog' && (
         <>
-          {/* Filter Bar */}
-          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by name, tag, SKU, barcode, or custom metadata (e.g., Salt, Gauge)..."
-                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
-              />
+          {/* Multi-Filter Bar */}
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search name, tag, SKU, barcode, metadata..."
+                  className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs sm:text-sm focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <select
+                value={selectedCategory}
+                onChange={(e) => setSelectedCategory(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700"
+              >
+                <option value="ALL">All Tags</option>
+                {allCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              {allBrands.length > 0 && (
+                <select
+                  value={selectedBrand}
+                  onChange={(e) => setSelectedBrand(e.target.value)}
+                  className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700"
+                >
+                  <option value="ALL">All Brands</option>
+                  {allBrands.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                value={stockFilter}
+                onChange={(e) => setStockFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700"
+              >
+                <option value="all">All Stock</option>
+                <option value="in_stock">In Stock</option>
+                <option value="low_stock">Low Stock ({lowStockCount})</option>
+                <option value="out_of_stock">Out of Stock</option>
+              </select>
+              <select
+                value={taxFilter}
+                onChange={(e) => setTaxFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700"
+              >
+                <option value="ALL">All GST</option>
+                <option value="0">0% GST</option>
+                <option value="5">5% GST</option>
+                <option value="12">12% GST</option>
+                <option value="18">18% GST</option>
+                <option value="28">28% GST</option>
+              </select>
+              <select
+                value={trackingFilter}
+                onChange={(e) => setTrackingFilter(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700"
+              >
+                <option value="ALL">All Tracking</option>
+                <option value="batch">Batch / FEFO</option>
+                <option value="serial">Serial / IMEI</option>
+              </select>
+              {(search ||
+                selectedCategory !== 'ALL' ||
+                selectedBrand !== 'ALL' ||
+                stockFilter !== 'all' ||
+                taxFilter !== 'ALL' ||
+                trackingFilter !== 'ALL') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setSelectedCategory('ALL');
+                    setSelectedBrand('ALL');
+                    setStockFilter('all');
+                    setTaxFilter('ALL');
+                    setTrackingFilter('ALL');
+                  }}
+                  className="rounded-xl bg-slate-100 px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200"
+                >
+                  Reset Filters
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  setStockFilter((prev) => (prev === 'low_stock' ? 'all' : 'low_stock'))
+                }
+                className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  stockFilter === 'low_stock'
+                    ? 'border-rose-300 bg-rose-50 text-rose-700'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                Low ({lowStockCount})
+              </button>
             </div>
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700"
-            >
-              <option value="ALL">All Category Tags</option>
-              {allCategories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={() => setLowStockOnly((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                lowStockOnly
-                  ? 'border-rose-300 bg-rose-50 text-rose-700'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <AlertTriangle className="h-4 w-4 text-amber-500" />
-              Low Stock ({lowStockCount})
-            </button>
+
+            {/* Bulk Action Bar */}
+            {selectedVarIds.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 text-xs">
+                <div className="font-bold text-indigo-950">
+                  {selectedVarIds.length} variant(s) / {selectedProductIds.length} product(s) selected
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={bulkTag}
+                      onChange={(e) => setBulkTag(e.target.value)}
+                      placeholder="Add Tag"
+                      className="w-24 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleBulkAddTag}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 font-bold text-white"
+                    >
+                      <Tag className="h-3 w-3" /> Tag
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={bulkTaxRate}
+                      onChange={(e) => setBulkTaxRate(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-semibold"
+                    >
+                      <option value="0">0%</option>
+                      <option value="5">5%</option>
+                      <option value="12">12%</option>
+                      <option value="18">18%</option>
+                      <option value="28">28%</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleBulkUpdateGst}
+                      className="rounded-lg bg-indigo-600 px-2.5 py-1 font-bold text-white"
+                    >
+                      Set GST
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleBulkExportCsv}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white"
+                  >
+                    <Download className="h-3 w-3" /> CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkZeroStock}
+                    className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 font-bold text-amber-800"
+                  >
+                    Zero Stock
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkDeleteProducts}
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 font-bold text-white"
+                  >
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVarIds([])}
+                    className="px-2 py-1 font-semibold text-slate-600 hover:text-slate-900"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
+
+          {/* Mobile Select All Strip */}
+          {rows.length > 0 && (
+            <div className="md:hidden flex items-center justify-between px-1 text-xs font-semibold text-slate-600">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allFilteredVarSelected}
+                  onChange={toggleSelectAllVars}
+                  className="h-4 w-4 rounded text-indigo-600"
+                />
+                <span>Select All ({rows.length})</span>
+              </label>
+              <span>Showing {rows.length} SKU(s)</span>
+            </div>
+          )}
 
           {/* Mobile Cards (< md) */}
           <div className="md:hidden flex-1 overflow-y-auto space-y-2.5 pb-1">
@@ -267,13 +651,21 @@ export default function InventoryView() {
                     className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 truncate">
-                          {product.name}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          {variant.variantName}
-                          {product.brand ? ` • ${product.brand}` : ''}
+                      <div className="flex items-start gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={selectedVarIds.includes(variant.id)}
+                          onChange={() => toggleSelectVar(variant.id)}
+                          className="mt-1 h-4 w-4 rounded text-indigo-600 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 truncate">
+                            {product.name}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {variant.variantName}
+                            {product.brand ? ` • ${product.brand}` : ''}
+                          </div>
                         </div>
                       </div>
                       <span
@@ -354,6 +746,14 @@ export default function InventoryView() {
             <table className="w-full text-left text-sm">
               <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500 border-b border-slate-200">
                 <tr>
+                  <th className="px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredVarSelected}
+                      onChange={toggleSelectAllVars}
+                      className="h-4 w-4 rounded text-indigo-600"
+                    />
+                  </th>
                   <th className="px-4 py-3">Item & Metadata</th>
                   <th className="px-4 py-3">Category Tags</th>
                   <th className="px-4 py-3">SKU / Barcode</th>
@@ -367,7 +767,7 @@ export default function InventoryView() {
               <tbody className="divide-y divide-slate-100">
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={isAdmin ? 8 : 7} className="px-4 py-12 text-center text-slate-400">
+                    <td colSpan={isAdmin ? 9 : 8} className="px-4 py-12 text-center text-slate-400">
                       No matching catalog items found.
                     </td>
                   </tr>
@@ -379,6 +779,14 @@ export default function InventoryView() {
                     const isLow = Number(variant.stock) <= threshold;
                     return (
                       <tr key={variant.id} className="hover:bg-slate-50/80">
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedVarIds.includes(variant.id)}
+                            onChange={() => toggleSelectVar(variant.id)}
+                            className="h-4 w-4 rounded text-indigo-600"
+                          />
+                        </td>
                         <td className="px-4 py-3">
                           <div className="font-semibold text-slate-900">{product.name}</div>
                           <div className="text-xs text-slate-500">
@@ -505,172 +913,331 @@ export default function InventoryView() {
       )}
 
       {subTab === 'batches' && (
-        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3">FEFO Priority</th>
-                <th className="px-4 py-3">Product / Variant</th>
-                <th className="px-4 py-3">Batch #</th>
-                <th className="px-4 py-3">Expiry Date</th>
-                <th className="px-4 py-3 text-right">Remaining Qty</th>
-                <th className="px-4 py-3">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {expiringBatches.map((b, idx) => {
-                const p = productMap.get(b.productId);
-                const v = variantMap.get(b.variantId);
-                const days = daysUntil(b.expiryDate);
-                const expired = days !== null && days < 0;
-                const expiringSoon = days !== null && days >= 0 && days <= 30;
-                return (
-                  <tr key={b.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 text-xs font-bold text-slate-500">#{idx + 1}</td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{p?.name || 'Unknown'}</div>
-                      <div className="text-xs text-slate-500">{v?.variantName}</div>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs">{b.batchNumber}</td>
-                    <td className="px-4 py-3 text-xs">{b.expiryDate ? formatDate(b.expiryDate) : 'No Expiry'}</td>
-                    <td className="px-4 py-3 text-right font-semibold">
-                      {b.quantity} {p?.baseUnit}
-                    </td>
-                    <td className="px-4 py-3">
-                      {expired ? (
-                        <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700">
-                          Expired ({Math.abs(days)}d ago)
-                        </span>
-                      ) : expiringSoon ? (
-                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                          Expiring in {days}d (FEFO First)
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
-                          Fresh
-                        </span>
-                      )}
+        <div className="flex flex-1 flex-col gap-3 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <input
+                type="text"
+                value={batchSearch}
+                onChange={(e) => setBatchSearch(e.target.value)}
+                placeholder="Search batch #, product..."
+                className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-1.5"
+              />
+              <select
+                value={batchStatus}
+                onChange={(e) => setBatchStatus(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="all">All Batches</option>
+                <option value="expired">Expired</option>
+                <option value="expiring_30d">Expiring ≤ 30d</option>
+                <option value="fresh">Fresh</option>
+              </select>
+            </div>
+            {selectedBatchIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleBulkRemoveBatches}
+                className="rounded-xl bg-rose-600 px-3 py-1.5 font-bold text-white"
+              >
+                Write-Off / Delete ({selectedBatchIds.length})
+              </button>
+            )}
+          </div>
+          <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      checked={filteredBatches.length > 0 && filteredBatches.every((b) => selectedBatchIds.includes(b.id))}
+                      onChange={() => {
+                        const all = filteredBatches.length > 0 && filteredBatches.every((b) => selectedBatchIds.includes(b.id));
+                        setSelectedBatchIds(all ? [] : filteredBatches.map((b) => b.id));
+                      }}
+                      className="h-4 w-4 rounded"
+                    />
+                  </th>
+                  <th className="px-4 py-3">FEFO Priority</th>
+                  <th className="px-4 py-3">Product / Variant</th>
+                  <th className="px-4 py-3">Batch #</th>
+                  <th className="px-4 py-3">Expiry Date</th>
+                  <th className="px-4 py-3 text-right">Remaining Qty</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredBatches.map((b, idx) => {
+                  const p = productMap.get(b.productId);
+                  const v = variantMap.get(b.variantId);
+                  const days = daysUntil(b.expiryDate);
+                  const expired = days !== null && days < 0;
+                  const expiringSoon = days !== null && days >= 0 && days <= 30;
+                  return (
+                    <tr key={b.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={selectedBatchIds.includes(b.id)}
+                          onChange={() =>
+                            setSelectedBatchIds((prev) =>
+                              prev.includes(b.id) ? prev.filter((x) => x !== b.id) : [...prev, b.id]
+                            )
+                          }
+                          className="h-4 w-4 rounded"
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-xs font-bold text-slate-500">#{idx + 1}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{p?.name || 'Unknown'}</div>
+                        <div className="text-xs text-slate-500">{v?.variantName}</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs">{b.batchNumber}</td>
+                      <td className="px-4 py-3 text-xs">{b.expiryDate ? formatDate(b.expiryDate) : 'No Expiry'}</td>
+                      <td className="px-4 py-3 text-right font-semibold">
+                        {b.quantity} {p?.baseUnit}
+                      </td>
+                      <td className="px-4 py-3">
+                        {expired ? (
+                          <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-700">
+                            Expired ({Math.abs(days)}d ago)
+                          </span>
+                        ) : expiringSoon ? (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                            Expiring in {days}d (FEFO First)
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                            Fresh
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredBatches.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
+                      No matching batches recorded.
                     </td>
                   </tr>
-                );
-              })}
-              {expiringBatches.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
-                    No active batches recorded.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {subTab === 'serials' && (
-        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3">Serial / IMEI</th>
-                <th className="px-4 py-3">Product / Variant</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Recorded At</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {serials.map((s) => {
-                const p = productMap.get(s.productId);
-                const v = variantMap.get(s.variantId);
-                return (
-                  <tr key={s.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-slate-800">
-                      {s.serialNumber}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{p?.name || 'Unknown'}</div>
-                      <div className="text-xs text-slate-500">{v?.variantName}</div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          s.status === 'in_stock'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : s.status === 'sold'
-                            ? 'bg-indigo-100 text-indigo-800'
-                            : 'bg-rose-100 text-rose-800'
-                        }`}
-                      >
-                        {s.status.replace('_', ' ').toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(s.createdAt)}</td>
-                  </tr>
-                );
-              })}
-              {serials.length === 0 && (
+        <div className="flex flex-1 flex-col gap-3 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <input
+                type="text"
+                value={serialSearch}
+                onChange={(e) => setSerialSearch(e.target.value)}
+                placeholder="Search Serial / IMEI or product..."
+                className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-1.5"
+              />
+              <select
+                value={serialStatus}
+                onChange={(e) => setSerialStatus(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="all">All Status</option>
+                <option value="in_stock">In Stock</option>
+                <option value="sold">Sold</option>
+                <option value="returned">Returned</option>
+              </select>
+            </div>
+            {selectedSerialIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleBulkDeleteSerials}
+                className="rounded-xl bg-rose-600 px-3 py-1.5 font-bold text-white"
+              >
+                Delete Selected ({selectedSerialIds.length})
+              </button>
+            )}
+          </div>
+          <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="w-full min-w-[520px] text-left text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
                 <tr>
-                  <td colSpan={4} className="px-4 py-12 text-center text-slate-400">
-                    No serial/IMEI tracked items yet.
-                  </td>
+                  <th className="px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      checked={filteredSerials.length > 0 && filteredSerials.every((s) => selectedSerialIds.includes(s.id))}
+                      onChange={() => {
+                        const all = filteredSerials.length > 0 && filteredSerials.every((s) => selectedSerialIds.includes(s.id));
+                        setSelectedSerialIds(all ? [] : filteredSerials.map((s) => s.id));
+                      }}
+                      className="h-4 w-4 rounded"
+                    />
+                  </th>
+                  <th className="px-4 py-3">Serial / IMEI</th>
+                  <th className="px-4 py-3">Product / Variant</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Recorded At</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredSerials.map((s) => {
+                  const p = productMap.get(s.productId);
+                  const v = variantMap.get(s.variantId);
+                  return (
+                    <tr key={s.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-3">
+                        <input
+                          type="checkbox"
+                          checked={selectedSerialIds.includes(s.id)}
+                          onChange={() =>
+                            setSelectedSerialIds((prev) =>
+                              prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                            )
+                          }
+                          className="h-4 w-4 rounded"
+                        />
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs font-bold text-slate-800">
+                        {s.serialNumber}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{p?.name || 'Unknown'}</div>
+                        <div className="text-xs text-slate-500">{v?.variantName}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            s.status === 'in_stock'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : s.status === 'sold'
+                              ? 'bg-indigo-100 text-indigo-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {s.status.replace('_', ' ').toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(s.createdAt)}</td>
+                    </tr>
+                  );
+                })}
+                {filteredSerials.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-12 text-center text-slate-400">
+                      No matching serial/IMEI tracked items.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {subTab === 'adjustments' && (
-        <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <table className="w-full text-left text-sm">
-            <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3">Timestamp</th>
-                <th className="px-4 py-3">Item</th>
-                <th className="px-4 py-3">Reason Code</th>
-                <th className="px-4 py-3 text-right">Change</th>
-                <th className="px-4 py-3 text-right">Before → After</th>
-                <th className="px-4 py-3">User / Notes</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {adjustments.map((adj) => (
-                <tr key={adj.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(adj.createdAt)}</td>
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-900">{adj.productName}</div>
-                    <div className="text-xs text-slate-500">{adj.variantName}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                      {adj.reasonCode}
-                    </span>
-                  </td>
-                  <td
-                    className={`px-4 py-3 text-right font-bold text-xs ${
-                      adj.adjustmentType === 'add' ? 'text-emerald-600' : 'text-rose-600'
-                    }`}
-                  >
-                    {adj.adjustmentType === 'add' ? '+' : '-'}
-                    {adj.quantity}
-                  </td>
-                  <td className="px-4 py-3 text-right text-xs font-mono text-slate-600">
-                    {adj.previousStock} → {adj.newStock}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-600">
-                    <div className="font-medium">{adj.userName}</div>
-                    {adj.notes && <div className="text-slate-400">{adj.notes}</div>}
-                  </td>
-                </tr>
-              ))}
-              {adjustments.length === 0 && (
+        <div className="flex flex-1 flex-col gap-3 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <input
+                type="text"
+                value={adjSearch}
+                onChange={(e) => setAdjSearch(e.target.value)}
+                placeholder="Search item or notes..."
+                className="flex-1 min-w-[180px] rounded-xl border border-slate-300 px-3 py-1.5"
+              />
+              <select
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+                className="rounded-xl border border-slate-300 px-2.5 py-1.5 font-semibold"
+              >
+                <option value="ALL">All Reasons</option>
+                {adjReasons.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                exportToCsv(
+                  'OmniPOS_Stock_Audit_Logs.csv',
+                  ['Timestamp', 'Product', 'Variant', 'Reason', 'Type', 'Qty', 'Before', 'After', 'User', 'Notes'],
+                  filteredAdjustments.map((a) => [
+                    formatDateTime(a.createdAt),
+                    a.productName,
+                    a.variantName,
+                    a.reasonCode,
+                    a.adjustmentType,
+                    a.quantity,
+                    a.previousStock,
+                    a.newStock,
+                    a.userName,
+                    a.notes || '',
+                  ])
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white"
+            >
+              <Download className="h-3.5 w-3.5" /> Export Audit CSV
+            </button>
+          </div>
+          <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-slate-200">
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
-                    No stock adjustments logged yet.
-                  </td>
+                  <th className="px-4 py-3">Timestamp</th>
+                  <th className="px-4 py-3">Item</th>
+                  <th className="px-4 py-3">Reason Code</th>
+                  <th className="px-4 py-3 text-right">Change</th>
+                  <th className="px-4 py-3 text-right">Before → After</th>
+                  <th className="px-4 py-3">User / Notes</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredAdjustments.map((adj) => (
+                  <tr key={adj.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(adj.createdAt)}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">{adj.productName}</div>
+                      <div className="text-xs text-slate-500">{adj.variantName}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                        {adj.reasonCode}
+                      </span>
+                    </td>
+                    <td
+                      className={`px-4 py-3 text-right font-bold text-xs ${
+                        adj.adjustmentType === 'add' ? 'text-emerald-600' : 'text-rose-600'
+                      }`}
+                    >
+                      {adj.adjustmentType === 'add' ? '+' : '-'}
+                      {adj.quantity}
+                    </td>
+                    <td className="px-4 py-3 text-right text-xs font-mono text-slate-600">
+                      {adj.previousStock} → {adj.newStock}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <div className="font-medium">{adj.userName}</div>
+                      {adj.notes && <div className="text-slate-400">{adj.notes}</div>}
+                    </td>
+                  </tr>
+                ))}
+                {filteredAdjustments.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                      No matching stock adjustments logged.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

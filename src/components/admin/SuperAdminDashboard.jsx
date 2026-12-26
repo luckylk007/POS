@@ -18,14 +18,17 @@ import {
   EyeOff,
   Database,
   Cloud,
+  RotateCcw,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
   DEFAULT_BACKUP_CONFIG,
+  superAdminBulkUpdateStores,
   superAdminChangePassword,
   superAdminCreateStore,
   superAdminDeleteStore,
   superAdminListStores,
+  superAdminResetStoreData,
   superAdminResetStorePassword,
   superAdminUpdateStoreBackupConfig,
   superAdminUpdateSubscription,
@@ -43,6 +46,10 @@ export default function SuperAdminDashboard() {
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'active' | 'expiring_soon' | 'expired' | 'suspended'
+  const [planFilter, setPlanFilter] = useState('all'); // 'all' | 'Yearly' | 'Monthly' | 'Trial'
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createForm, setCreateForm] = useState({
@@ -76,6 +83,15 @@ export default function SuperAdminDashboard() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteConfirmCode, setDeleteConfirmCode] = useState('');
   const [deletingStore, setDeletingStore] = useState(false);
+
+  const [resetDataTarget, setResetDataTarget] = useState(null);
+  const [resetDataForm, setResetDataForm] = useState({
+    resetReports: true,
+    stockMode: 'none', // 'none' | 'zero_qty' | 'delete_all'
+    resetPurchasesKhata: false,
+  });
+  const [resetConfirmCode, setResetConfirmCode] = useState('');
+  const [resettingData, setResettingData] = useState(false);
 
   const [changeMyPassOpen, setChangeMyPassOpen] = useState(false);
   const [myPassForm, setMyPassForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
@@ -114,15 +130,90 @@ export default function SuperAdminDashboard() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return stores;
-    return stores.filter(
-      (s) =>
-        s.storeName.toLowerCase().includes(q) ||
-        s.storeCode.toLowerCase().includes(q) ||
-        (s.ownerName || '').toLowerCase().includes(q) ||
-        (s.ownerPhone || '').toLowerCase().includes(q)
-    );
-  }, [stores, search]);
+    return stores.filter((s) => {
+      if (q) {
+        const matchText =
+          s.storeName.toLowerCase().includes(q) ||
+          s.storeCode.toLowerCase().includes(q) ||
+          (s.ownerName || '').toLowerCase().includes(q) ||
+          (s.ownerPhone || '').toLowerCase().includes(q);
+        if (!matchText) return false;
+      }
+      if (planFilter !== 'all' && (s.planName || '').toLowerCase() !== planFilter.toLowerCase()) {
+        return false;
+      }
+      if (statusFilter !== 'all') {
+        const days = daysUntil(s.subscriptionExpiresAt);
+        const expired = days !== null && days < 0;
+        const isActive = s.status === 'active' && !expired;
+        if (statusFilter === 'active' && !isActive) return false;
+        if (statusFilter === 'expiring_soon' && !(isActive && days !== null && days <= 15)) return false;
+        if (statusFilter === 'expired' && !(s.status === 'active' && expired)) return false;
+        if (statusFilter === 'suspended' && s.status !== 'suspended') return false;
+      }
+      return true;
+    });
+  }, [stores, search, statusFilter, planFilter]);
+
+  const toggleSelectStore = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((s) => selectedIds.includes(s.id));
+
+  const toggleSelectAllStores = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !filtered.some((s) => s.id === id)));
+    } else {
+      const next = new Set(selectedIds);
+      filtered.forEach((s) => next.add(s.id));
+      setSelectedIds(Array.from(next));
+    }
+  };
+
+  const handleBulkStoreOp = async (operation, label) => {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await superAdminBulkUpdateStores({ storeIds: selectedIds, operation });
+      addToast(res.message || `${label} applied.`, 'success');
+      setSelectedIds([]);
+      loadStores();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleResetStoreData = async (e) => {
+    e.preventDefault();
+    if (!resetDataTarget) return;
+    if (resetConfirmCode.trim().toUpperCase() !== resetDataTarget.storeCode.toUpperCase()) {
+      addToast(`Type ${resetDataTarget.storeCode} to confirm data reset.`, 'error');
+      return;
+    }
+    if (!resetDataForm.resetReports && resetDataForm.stockMode === 'none' && !resetDataForm.resetPurchasesKhata) {
+      addToast('Select at least Stock, Reports, or Purchases/Khata to reset.', 'error');
+      return;
+    }
+    setResettingData(true);
+    try {
+      const res = await superAdminResetStoreData({
+        storeId: resetDataTarget.id,
+        ...resetDataForm,
+      });
+      addToast(res.message || 'Store data reset completed.', 'success', 5000);
+      setResetDataTarget(null);
+      setResetConfirmCode('');
+      loadStores();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setResettingData(false);
+    }
+  };
 
   const handleCreateStore = async (e) => {
     e.preventDefault();
@@ -326,29 +417,111 @@ export default function SuperAdminDashboard() {
           </div>
         </div>
 
-        {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search stores by code, name, owner, phone..."
-            className="w-full sm:w-80 rounded-2xl border border-[#DCDCE2] bg-white px-4 py-2 text-xs focus:border-[#877FC1] focus:outline-none"
-          />
-          <div className="flex items-center gap-2">
-            <button
-              onClick={loadStores}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DCDCE2] bg-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-            </button>
-            <button
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-[#222026] px-4 py-2 text-xs font-bold text-white hover:bg-[#34313C]"
-            >
-              <Plus className="h-4 w-4 text-[#DBD3F5]" /> Add New Store
-            </button>
+        {/* Toolbar & Filters */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search stores by code, name, owner, phone..."
+                className="w-full sm:w-72 rounded-2xl border border-[#DCDCE2] bg-white px-4 py-2 text-xs focus:border-[#877FC1] focus:outline-none"
+              />
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded-2xl border border-[#DCDCE2] bg-white px-3 py-2 text-xs font-semibold"
+              >
+                <option value="all">All Status</option>
+                <option value="active">Active</option>
+                <option value="expiring_soon">Expiring ≤ 15d</option>
+                <option value="expired">Expired</option>
+                <option value="suspended">Suspended</option>
+              </select>
+              <select
+                value={planFilter}
+                onChange={(e) => setPlanFilter(e.target.value)}
+                className="rounded-2xl border border-[#DCDCE2] bg-white px-3 py-2 text-xs font-semibold"
+              >
+                <option value="all">All Plans</option>
+                <option value="Yearly">Yearly</option>
+                <option value="Monthly">Monthly</option>
+                <option value="Trial">Trial</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={loadStores}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DCDCE2] bg-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+              </button>
+              <button
+                onClick={() => setCreateOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-[#222026] px-4 py-2 text-xs font-bold text-white hover:bg-[#34313C]"
+              >
+                <Plus className="h-4 w-4 text-[#DBD3F5]" /> Add New Store
+              </button>
+            </div>
           </div>
+
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#877FC1] bg-[#F4F2FC] px-4 py-2.5 text-xs">
+              <div className="font-bold text-[#222026]">
+                {selectedIds.length} store(s) selected
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkStoreOp('activate', 'Activate')}
+                  className="rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  Activate
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkStoreOp('suspend', 'Suspend')}
+                  className="rounded-xl bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  Suspend
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkStoreOp('extend_30d', '+30 Days')}
+                  className="rounded-xl bg-[#222026] px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                >
+                  +30 Days
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkStoreOp('extend_365d', '+1 Year')}
+                  className="rounded-xl bg-[#877FC1] px-3 py-1.5 font-bold text-white disabled:opacity-50"
+                >
+                  +1 Year
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkStoreOp('lock_backup_local', 'Lock Backup Tab')}
+                  className="rounded-xl border border-[#DCDCE2] bg-white px-3 py-1.5 font-bold text-[#222026] disabled:opacity-50"
+                >
+                  Backup: Daily Local Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="rounded-xl px-2.5 py-1.5 font-semibold text-[#6F6D78] hover:text-[#222026]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Mobile Store Cards (< md) */}
@@ -366,6 +539,12 @@ export default function SuperAdminDashboard() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(s.id)}
+                      onChange={() => toggleSelectStore(s.id)}
+                      className="h-4 w-4 rounded text-[#877FC1] shrink-0"
+                    />
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EDE9FA] text-[#222026]">
                       <Building2 className="h-4 w-4" />
                     </div>
@@ -436,12 +615,26 @@ export default function SuperAdminDashboard() {
                   </button>
                   <button
                     onClick={() => {
+                      setResetDataTarget(s);
+                      setResetDataForm({
+                        resetReports: true,
+                        stockMode: 'none',
+                        resetPurchasesKhata: false,
+                      });
+                      setResetConfirmCode('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 font-bold text-amber-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Reset Data
+                  </button>
+                  <button
+                    onClick={() => {
                       setDeleteTarget(s);
                       setDeleteConfirmCode('');
                     }}
-                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 font-bold text-rose-600"
+                    className="col-span-2 inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 font-bold text-rose-600"
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                    <Trash2 className="h-3.5 w-3.5" /> Delete Store Permanently
                   </button>
                 </div>
               </div>
@@ -460,6 +653,14 @@ export default function SuperAdminDashboard() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[#ECECEF] bg-[#F8F8FC] text-[11px] font-bold uppercase text-[#8E8D94]">
                 <tr>
+                  <th className="px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllStores}
+                      className="h-4 w-4 rounded text-[#877FC1]"
+                    />
+                  </th>
                   <th className="px-4 py-3">Store</th>
                   <th className="px-4 py-3">Single Admin</th>
                   <th className="px-4 py-3">Plan & Backup Options</th>
@@ -475,6 +676,14 @@ export default function SuperAdminDashboard() {
                   const active = s.status === 'active' && !expired;
                   return (
                     <tr key={s.id} className="hover:bg-[#F5F6FA]/70">
+                      <td className="px-3 py-3.5">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(s.id)}
+                          onChange={() => toggleSelectStore(s.id)}
+                          className="h-4 w-4 rounded text-[#877FC1]"
+                        />
+                      </td>
                       <td className="px-4 py-3.5">
                         <div className="flex items-center gap-2.5">
                           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#EDE9FA] text-[#222026]">
@@ -566,6 +775,21 @@ export default function SuperAdminDashboard() {
                           </button>
                           <button
                             onClick={() => {
+                              setResetDataTarget(s);
+                              setResetDataForm({
+                                resetReports: true,
+                                stockMode: 'none',
+                                resetPurchasesKhata: false,
+                              });
+                              setResetConfirmCode('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-bold text-amber-800 hover:bg-amber-100"
+                            title="Selective Reset: Stock / Reports (Keeps Username & Password)"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" /> Reset Data
+                          </button>
+                          <button
+                            onClick={() => {
                               setDeleteTarget(s);
                               setDeleteConfirmCode('');
                             }}
@@ -581,7 +805,7 @@ export default function SuperAdminDashboard() {
                 })}
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-[#8E8D94]">
+                    <td colSpan={7} className="px-4 py-12 text-center text-[#8E8D94]">
                       No stores found. Click <b>Add New Store</b> to onboard your first client.
                     </td>
                   </tr>
@@ -1169,6 +1393,190 @@ export default function SuperAdminDashboard() {
                 className="rounded-xl bg-rose-600 px-5 py-2 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
               >
                 {deletingStore ? 'Deleting...' : 'Delete Permanently'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Selective Store Data Reset Modal (Preserves Store, Plan, Username & Password) */}
+      {resetDataTarget && (
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#222026]/55 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleResetStoreData}
+            className="animate-modal-pop max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-amber-800">
+                  Reset Store Data — {resetDataTarget.storeName}
+                </h3>
+                <p className="text-[11px] text-[#6F6D78]">
+                  Code: <b className="font-mono">{resetDataTarget.storeCode}</b> • Username:{' '}
+                  <b>{resetDataTarget.adminUser?.name || 'Admin'}</b>
+                </p>
+              </div>
+              <button type="button" onClick={() => setResetDataTarget(null)}>
+                <X className="h-5 w-5 text-[#8E8D94]" />
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-900">
+              <b>Login &amp; Subscription Preserved:</b> Store Code, Subscription Plan, Admin
+              Username, and Password will remain 100% untouched. Only the data sections you tick
+              below will be reset across MySQL &amp; synced browsers.
+            </div>
+
+            {/* Quick Presets */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setResetDataForm({
+                    resetReports: true,
+                    stockMode: 'none',
+                    resetPurchasesKhata: false,
+                  })
+                }
+                className="rounded-xl bg-[#EDE9FA] px-3 py-1.5 font-bold text-[#222026] hover:bg-[#DBD3F5]"
+              >
+                Reports Only
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setResetDataForm({
+                    resetReports: false,
+                    stockMode: 'zero_qty',
+                    resetPurchasesKhata: false,
+                  })
+                }
+                className="rounded-xl bg-[#EDE9FA] px-3 py-1.5 font-bold text-[#222026] hover:bg-[#DBD3F5]"
+              >
+                Zero Stock Qty Only
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setResetDataForm({
+                    resetReports: false,
+                    stockMode: 'delete_all',
+                    resetPurchasesKhata: false,
+                  })
+                }
+                className="rounded-xl bg-[#EDE9FA] px-3 py-1.5 font-bold text-[#222026] hover:bg-[#DBD3F5]"
+              >
+                Stock + Catalog Only
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setResetDataForm({
+                    resetReports: true,
+                    stockMode: 'delete_all',
+                    resetPurchasesKhata: true,
+                  })
+                }
+                className="rounded-xl bg-amber-100 px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-200"
+              >
+                Full Store Reset (Except Login)
+              </button>
+            </div>
+
+            {/* Checkboxes & Options */}
+            <div className="space-y-3">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-[#ECECEF] p-3.5 hover:bg-[#F8F8FC]">
+                <input
+                  type="checkbox"
+                  checked={resetDataForm.resetReports}
+                  onChange={(e) =>
+                    setResetDataForm((f) => ({ ...f, resetReports: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded text-amber-600"
+                />
+                <div>
+                  <div className="font-bold text-[#222026]">
+                    Reset Sales, Invoices &amp; Reports
+                  </div>
+                  <div className="text-[11px] text-[#6F6D78]">
+                    Clears all sales bills, returns, held carts, EOD cash drawer logs, and Sales /
+                    Profit / GST reports.
+                  </div>
+                </div>
+              </label>
+
+              <div className="rounded-2xl border border-[#ECECEF] p-3.5 space-y-2">
+                <div className="font-bold text-[#222026]">Stock &amp; Catalog Reset Option</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {[
+                    { id: 'none', label: 'Keep Stock Untouched' },
+                    { id: 'zero_qty', label: 'Set Stock Qty = 0 (Keep Items)' },
+                    { id: 'delete_all', label: 'Delete All Stock & Catalog' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setResetDataForm((f) => ({ ...f, stockMode: opt.id }))}
+                      className={`rounded-xl border px-3 py-2 text-left text-[11px] font-bold transition ${
+                        resetDataForm.stockMode === opt.id
+                          ? 'border-amber-500 bg-amber-50 text-amber-900'
+                          : 'border-[#DCDCE2] bg-white text-[#6F6D78]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-[#ECECEF] p-3.5 hover:bg-[#F8F8FC]">
+                <input
+                  type="checkbox"
+                  checked={resetDataForm.resetPurchasesKhata}
+                  onChange={(e) =>
+                    setResetDataForm((f) => ({ ...f, resetPurchasesKhata: e.target.checked }))
+                  }
+                  className="mt-0.5 h-4 w-4 rounded text-amber-600"
+                />
+                <div>
+                  <div className="font-bold text-[#222026]">
+                    Reset Purchases, Customers &amp; Suppliers Khata
+                  </div>
+                  <div className="text-[11px] text-[#6F6D78]">
+                    Clears purchase orders, customer list, supplier list, and Khata credit ledgers.
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <div>
+              <label className="mb-1 block font-semibold text-[#6F6D78]">
+                Type <b className="text-[#222026]">{resetDataTarget.storeCode}</b> to confirm reset:
+              </label>
+              <input
+                type="text"
+                required
+                value={resetConfirmCode}
+                onChange={(e) => setResetConfirmCode(e.target.value.toUpperCase())}
+                placeholder={`Type ${resetDataTarget.storeCode}`}
+                className="w-full rounded-xl border border-amber-300 px-3 py-2.5 text-center font-mono text-sm font-bold uppercase focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetDataTarget(null)}
+                className="rounded-xl border border-[#DCDCE2] px-4 py-2 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resettingData}
+                className="rounded-xl bg-amber-600 px-5 py-2 font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {resettingData ? 'Resetting...' : 'Reset Selected Data'}
               </button>
             </div>
           </form>
