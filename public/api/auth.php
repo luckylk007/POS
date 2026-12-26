@@ -60,54 +60,13 @@ if ($action === 'login') {
         sendJson(['ok' => false, 'error' => 'Username and password are required.'], 400);
     }
 
-    // Bootstrap first default store if stores table is completely empty
-    $storeCnt = (int)($pdo->query('SELECT COUNT(*) AS cnt FROM `stores`')->fetch()['cnt'] ?? 0);
-    if ($storeCnt === 0 && ($storeCode === '' || $storeCode === 'LC001') && strcasecmp($name, 'LC digital solutions') === 0 && hash_equals('12312345', $password)) {
-        $nowIso = gmdate('c');
-        $today = gmdate('Y-m-d');
-        $oneYear = gmdate('Y-m-d', strtotime('+1 year'));
-        $storeId = 'store_lc001';
-        $userId = 'usr_lc_admin';
-        $hash = password_hash('12312345', PASSWORD_BCRYPT);
-        $nowMs = serverNowMs();
-
-        $pdo->prepare(
-            'INSERT INTO `stores` (`id`, `store_code`, `store_name`, `owner_name`, `plan_name`, `status`, `subscription_start`, `subscription_expires_at`, `created_at`, `updated_at`)
-             VALUES (:id, :code, :sname, :oname, :plan, :st, :sstart, :sexp, :ca, :ua)'
-        )->execute([
-            ':id' => $storeId,
-            ':code' => 'LC001',
-            ':sname' => 'LC digital solutions',
-            ':oname' => 'LC digital solutions',
-            ':plan' => 'Yearly',
-            ':st' => 'active',
-            ':sstart' => $today,
-            ':sexp' => $oneYear,
-            ':ca' => $nowIso,
-            ':ua' => $nowIso,
-        ]);
-
-        $pdo->prepare(
-            'INSERT INTO `users` (`store_id`, `id`, `name`, `role`, `password_hash`, `is_active`, `created_at`, `server_updated_at`)
-             VALUES (:sid, :uid, :uname, :role, :ph, 1, :ca, :ms)'
-        )->execute([
-            ':sid' => $storeId,
-            ':uid' => $userId,
-            ':uname' => 'LC digital solutions',
-            ':role' => 'admin',
-            ':ph' => $hash,
-            ':ca' => $nowIso,
-            ':ms' => $nowMs,
-        ]);
-    }
-
     if ($storeCode === '') {
         // If only 1 store exists, allow omitting storeCode for convenience
         $allStores = $pdo->query('SELECT * FROM `stores` LIMIT 2')->fetchAll();
         if (count($allStores) === 1) {
             $store = $allStores[0];
         } else {
-            sendJson(['ok' => false, 'error' => 'Store Code is required (e.g. LC001).'], 400);
+            sendJson(['ok' => false, 'error' => 'Store Code is required (e.g. STORE01).'], 400);
         }
     } else {
         $stStmt = $pdo->prepare('SELECT * FROM `stores` WHERE UPPER(`store_code`) = :code LIMIT 1');
@@ -125,7 +84,7 @@ if ($action === 'login') {
         sendJson(['ok' => false, 'code' => 'SUBSCRIPTION_INACTIVE', 'error' => $msg], 403);
     }
 
-    $uStmt = $pdo->prepare('SELECT * FROM `users` WHERE `store_id` = :sid AND LOWER(`name`) = LOWER(:name) AND `is_active` = 1 LIMIT 1');
+    $uStmt = $pdo->prepare('SELECT * FROM `users` WHERE `store_id` = :sid AND LOWER(`name`) = LOWER(:name) AND `role` = "admin" AND `is_active` = 1 LIMIT 1');
     $uStmt->execute([':sid' => $store['id'], ':name' => $name]);
     $user = $uStmt->fetch();
 
@@ -181,62 +140,9 @@ if ($action === 'change_password') {
     sendJson(['ok' => true, 'message' => 'Password updated successfully.']);
 }
 
-// 3. STORE ADMIN: CREATE STAFF OR RESET STAFF PASSWORD
-if ($action === 'create_staff') {
-    $auth = requireStoreAuth($config, $pdo);
-    if ($auth['role'] !== 'admin') {
-        sendJson(['ok' => false, 'error' => 'Only Store Admin can create staff accounts.'], 403);
-    }
-    $id = trim((string)($body['id'] ?? ''));
-    $name = trim((string)($body['name'] ?? ''));
-    $role = ($body['role'] ?? 'cashier') === 'admin' ? 'admin' : 'cashier';
-    $pass = (string)($body['password'] ?? '');
-    if ($id === '' || $name === '' || strlen($pass) < 4) {
-        sendJson(['ok' => false, 'error' => 'Valid name and password (4+ chars) required.'], 400);
-    }
-
-    $nowIso = gmdate('c');
-    $nowMs = serverNowMs();
-    $hash = password_hash($pass, PASSWORD_BCRYPT);
-
-    $pdo->prepare(
-        'INSERT INTO `users` (`store_id`, `id`, `name`, `role`, `password_hash`, `is_active`, `created_at`, `server_updated_at`)
-         VALUES (:sid, :uid, :uname, :role, :ph, 1, :ca, :ms)
-         ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `role` = VALUES(`role`), `password_hash` = VALUES(`password_hash`), `server_updated_at` = VALUES(`server_updated_at`)'
-    )->execute([
-        ':sid' => $auth['storeId'],
-        ':uid' => $id,
-        ':uname' => $name,
-        ':role' => $role,
-        ':ph' => $hash,
-        ':ca' => $nowIso,
-        ':ms' => $nowMs,
-    ]);
-
-    sendJson([
-        'ok' => true,
-        'user' => ['id' => $id, 'name' => $name, 'role' => $role, 'isActive' => true, 'createdAt' => $nowIso],
-    ]);
-}
-
-if ($action === 'reset_staff_password') {
-    $auth = requireStoreAuth($config, $pdo);
-    if ($auth['role'] !== 'admin') {
-        sendJson(['ok' => false, 'error' => 'Only Store Admin can reset staff passwords.'], 403);
-    }
-    $targetUserId = trim((string)($body['targetUserId'] ?? ''));
-    $next = (string)($body['newPassword'] ?? '');
-    if ($targetUserId === '' || strlen($next) < 4) {
-        sendJson(['ok' => false, 'error' => 'Target user and password (4+ chars) required.'], 400);
-    }
-
-    $hash = password_hash($next, PASSWORD_BCRYPT);
-    $stmt = $pdo->prepare('UPDATE `users` SET `password_hash` = :ph, `server_updated_at` = :ms WHERE `store_id` = :sid AND `id` = :uid');
-    $stmt->execute([':ph' => $hash, ':ms' => serverNowMs(), ':sid' => $auth['storeId'], ':uid' => $targetUserId]);
-    if ($stmt->rowCount() === 0) {
-        sendJson(['ok' => false, 'error' => 'Staff user not found in your store.'], 404);
-    }
-    sendJson(['ok' => true, 'message' => 'Staff password reset successfully.']);
+// 3. SINGLE-ADMIN POLICY: Staff creation & reset are disabled per store
+if ($action === 'create_staff' || $action === 'reset_staff_password') {
+    sendJson(['ok' => false, 'error' => 'Each store supports only a single Admin account. Staff accounts are disabled.'], 403);
 }
 
 // 4. ADMIN OVERRIDE CHECK (For Cashier discount/delete/void approval)

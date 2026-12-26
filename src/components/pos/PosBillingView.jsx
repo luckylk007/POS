@@ -66,6 +66,7 @@ export default function PosBillingView() {
   const [returnsOpen, setReturnsOpen] = useState(false);
   const [heldModalOpen, setHeldModalOpen] = useState(false);
   const [pinAction, setPinAction] = useState(null);
+  const [mobilePanel, setMobilePanel] = useState('catalog'); // 'catalog' | 'cart' for < lg screens
 
   const products = useLiveQuery(() => db.products.toArray(), [], []);
   const variants = useLiveQuery(() => db.variants.toArray(), [], []);
@@ -432,12 +433,42 @@ export default function PosBillingView() {
   const sym = settings.currencySymbol || '₹';
 
   return (
-    <div className="flex h-full flex-col gap-3 lg:flex-row">
+    <div className="flex h-full flex-col gap-2.5 lg:gap-3 lg:flex-row">
+      {/* Mobile / Portrait Tablet Panel Switcher (< 1024px) */}
+      <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[#ECECEF] p-1 text-xs font-bold lg:hidden shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobilePanel('catalog')}
+          className={`rounded-xl py-2 transition ${
+            mobilePanel === 'catalog'
+              ? 'bg-white text-[#222026] shadow-2xs'
+              : 'text-[#6F6D78]'
+          }`}
+        >
+          Catalog ({catalogItems.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePanel('cart')}
+          className={`rounded-xl py-2 transition ${
+            mobilePanel === 'cart'
+              ? 'bg-[#222026] text-white shadow-2xs'
+              : 'text-[#6F6D78]'
+          }`}
+        >
+          Cart ({cart.length}) • {formatCurrency(totals.grandTotal, sym)}
+        </button>
+      </div>
+
       {/* LEFT PANEL: Product Search, Categories & Catalog Grid */}
-      <div className="flex flex-1 flex-col gap-3 overflow-hidden">
+      <div
+        className={`${
+          mobilePanel === 'catalog' ? 'flex' : 'hidden lg:flex'
+        } flex-1 flex-col gap-2.5 sm:gap-3 overflow-hidden min-h-0`}
+      >
         {/* Top Action & Search Bar */}
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
-          <div className="relative flex-1 min-w-[200px]">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2.5 sm:p-3 shadow-xs">
+          <div className="relative w-full sm:w-auto sm:flex-1 sm:min-w-[200px]">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               ref={searchInputRef}
@@ -630,10 +661,42 @@ export default function PosBillingView() {
             </div>
           )}
         </div>
+
+        {/* Sticky Floating Bottom Cart Bar on Mobile/Tablet (< lg) */}
+        {cart.length > 0 && (
+          <div className="lg:hidden shrink-0 flex items-center justify-between gap-2 rounded-2xl bg-[#222026] px-3.5 py-2.5 text-white shadow-lg">
+            <button
+              type="button"
+              onClick={() => setMobilePanel('cart')}
+              className="flex flex-1 items-center gap-2 text-left min-w-0"
+            >
+              <span className="flex h-7 min-w-[28px] items-center justify-center rounded-xl bg-[#877FC1] px-1.5 text-xs font-extrabold">
+                {cart.length}
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold truncate">
+                  Total: {formatCurrency(totals.grandTotal, sym)}
+                </div>
+                <div className="text-[10px] text-[#DBD3F5]">Tap to view / edit cart</div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={openCheckout}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-[#222026]"
+            >
+              <CreditCard className="h-3.5 w-3.5" /> Pay
+            </button>
+          </div>
+        )}
       </div>
 
       {/* RIGHT PANEL: Active Billing Cart */}
-      <div className="flex w-full flex-col rounded-2xl border border-slate-200 bg-white shadow-sm lg:w-[440px] xl:w-[480px]">
+      <div
+        className={`${
+          mobilePanel === 'cart' ? 'flex flex-1 min-h-0' : 'hidden lg:flex'
+        } w-full flex-col rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden lg:w-[410px] xl:w-[470px]`}
+      >
         {/* Customer & Tier Selector */}
         <div className="border-b border-slate-200 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between text-[11px]">
@@ -645,8 +708,8 @@ export default function PosBillingView() {
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-1 min-w-[160px]">
               <UserCheck className="h-4 w-4 text-slate-400 shrink-0" />
               <select
                 value={selectedCustomerId}
@@ -985,7 +1048,7 @@ export default function PosBillingView() {
               });
               setCustomItemOpen(false);
             }}
-            className="animate-modal-pop w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+            className="animate-modal-pop max-h-[92dvh] overflow-y-auto w-full max-w-md rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-slate-900">Quick Custom Item</h3>
@@ -1190,7 +1253,7 @@ export default function PosBillingView() {
         <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleCheckoutSubmit}
-            className="animate-modal-pop w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+            className="animate-modal-pop max-h-[92dvh] overflow-y-auto w-full max-w-lg rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4"
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
@@ -1238,7 +1301,7 @@ export default function PosBillingView() {
                         prev.map((row, i) => (i === idx ? { ...row, mode: e.target.value } : row))
                       )
                     }
-                    className="w-40 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium"
+                    className="w-28 sm:w-40 rounded-xl border border-slate-300 px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium"
                   >
                     <option value="Cash">Cash</option>
                     <option value="UPI">UPI / QR</option>

@@ -1,5 +1,6 @@
-// Self-cleaning Service Worker: removes any old caches and unregisters itself
-// so browsers always show the latest live UI without stale cache previews.
+// Network-only PWA Service Worker:
+// Clears any legacy caches on activate and NEVER serves stale HTML/JS previews,
+// while enabling native standalone PWA installation across Android/Desktop browsers.
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -10,14 +11,12 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-      .then(() => self.registration.unregister())
-      .then(() => self.clients.matchAll({ type: 'window' }))
-      .then((clients) => {
-        clients.forEach((client) => {
-          if (client.url && 'navigate' in client) {
-            client.navigate(client.url);
-          }
-        });
-      })
+      .then(() => self.clients.claim())
   );
+});
+
+self.addEventListener('fetch', (event) => {
+  // Always bypass CacheStorage and hit the network directly for fresh live data.
+  if (event.request.method !== 'GET') return;
+  event.respondWith(fetch(event.request));
 });

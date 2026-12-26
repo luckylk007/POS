@@ -118,6 +118,58 @@ function isStoreSubscriptionActive($storeRow) {
     return [true, ''];
 }
 
+function defaultStoreBackupConfig() {
+    return [
+        'visibility' => [
+            'mysqlSync' => false,
+            'jsonExport' => false,
+            'jsonImport' => false,
+            'googleDrive' => false,
+        ],
+        'mysqlAutoSync' => true,
+        'mysqlApiBaseUrl' => '',
+        'dailyLocalBackupEnabled' => false,
+        'dailyLocalBackupTime' => '21:00',
+        'googleClientId' => '',
+        'googleDriveAutoBackupEnabled' => false,
+        'googleDriveAutoPruneCount' => 15,
+        'updatedAt' => 0,
+    ];
+}
+
+function normalizeStoreBackupConfig($raw) {
+    $parsed = is_string($raw) ? json_decode($raw, true) : (is_array($raw) ? $raw : []);
+    if (!is_array($parsed)) $parsed = [];
+    $vis = is_array($parsed['visibility'] ?? null) ? $parsed['visibility'] : [];
+    return [
+        'visibility' => [
+            'mysqlSync' => !empty($vis['mysqlSync']),
+            'jsonExport' => !empty($vis['jsonExport']),
+            'jsonImport' => !empty($vis['jsonImport']),
+            'googleDrive' => !empty($vis['googleDrive']),
+        ],
+        'mysqlAutoSync' => array_key_exists('mysqlAutoSync', $parsed) ? !empty($parsed['mysqlAutoSync']) : true,
+        'mysqlApiBaseUrl' => trim((string)($parsed['mysqlApiBaseUrl'] ?? '')),
+        'dailyLocalBackupEnabled' => !empty($parsed['dailyLocalBackupEnabled']),
+        'dailyLocalBackupTime' => trim((string)($parsed['dailyLocalBackupTime'] ?? '21:00')) ?: '21:00',
+        'googleClientId' => trim((string)($parsed['googleClientId'] ?? '')),
+        'googleDriveAutoBackupEnabled' => !empty($parsed['googleDriveAutoBackupEnabled']),
+        'googleDriveAutoPruneCount' => max(1, min(100, (int)($parsed['googleDriveAutoPruneCount'] ?? 15))),
+        'updatedAt' => (int)($parsed['updatedAt'] ?? 0),
+    ];
+}
+
+function ensureStoresBackupConfigColumn($pdo) {
+    try {
+        $col = $pdo->query("SHOW COLUMNS FROM `stores` LIKE 'backup_config'")->fetch();
+        if (!$col) {
+            $pdo->exec('ALTER TABLE `stores` ADD COLUMN `backup_config` LONGTEXT NULL AFTER `notes`');
+        }
+    } catch (PDOException $e) {
+        // Ignore if stores table itself is missing; caller handles schema error cleanly.
+    }
+}
+
 function formatStorePublic($row) {
     return [
         'id' => $row['id'],
@@ -131,6 +183,7 @@ function formatStorePublic($row) {
         'subscriptionStart' => $row['subscription_start'] ?? '',
         'subscriptionExpiresAt' => $row['subscription_expires_at'] ?? '',
         'notes' => $row['notes'] ?? '',
+        'backupConfig' => normalizeStoreBackupConfig($row['backup_config'] ?? null),
         'createdAt' => $row['created_at'] ?? '',
     ];
 }

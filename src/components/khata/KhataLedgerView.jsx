@@ -9,6 +9,7 @@ import {
   X,
   ArrowDownLeft,
   ArrowUpRight,
+  ArrowLeft,
 } from 'lucide-react';
 import { db, generateId } from '../../db/db';
 import { useApp } from '../../context/AppContext';
@@ -236,9 +237,13 @@ export default function KhataLedgerView() {
       </div>
 
       {/* Main Split View */}
-      <div className="grid flex-1 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-12">
+      <div className="grid flex-1 min-h-0 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-12">
         {/* Left List */}
-        <div className="flex flex-col rounded-2xl border border-slate-200 bg-white overflow-hidden lg:col-span-5">
+        <div
+          className={`${
+            selectedParty ? 'hidden lg:flex' : 'flex'
+          } flex-col min-h-0 rounded-2xl border border-slate-200 bg-white overflow-hidden lg:col-span-5`}
+        >
           <div className="border-b border-slate-100 p-3">
             <div className="relative">
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -297,7 +302,11 @@ export default function KhataLedgerView() {
         </div>
 
         {/* Right Detail & Ledger */}
-        <div className="flex flex-col rounded-2xl border border-slate-200 bg-white overflow-hidden lg:col-span-7">
+        <div
+          className={`${
+            selectedParty ? 'flex' : 'hidden lg:flex'
+          } flex-col min-h-0 rounded-2xl border border-slate-200 bg-white overflow-hidden lg:col-span-7`}
+        >
           {!selectedParty ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-slate-400">
               <BookOpen className="mb-2 h-10 w-10 opacity-30" />
@@ -307,13 +316,23 @@ export default function KhataLedgerView() {
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 p-4">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">{selectedParty.name}</h3>
-                  <p className="text-xs text-slate-500">
-                    {selectedParty.phone} {selectedParty.address ? `• ${selectedParty.address}` : ''}
-                    {selectedParty.gstin ? ` • GSTIN: ${selectedParty.gstin}` : ''}
-                  </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 p-3.5 sm:p-4">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPartyId('')}
+                    className="lg:hidden mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700"
+                    title="Back to list"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-bold text-slate-900 truncate">{selectedParty.name}</h3>
+                    <p className="text-xs text-slate-500">
+                      {selectedParty.phone} {selectedParty.address ? `• ${selectedParty.address}` : ''}
+                      {selectedParty.gstin ? ` • GSTIN: ${selectedParty.gstin}` : ''}
+                    </p>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {partyTab === 'customer' &&
@@ -351,8 +370,8 @@ export default function KhataLedgerView() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto">
-                <table className="w-full text-left text-xs">
+              <div className="flex-1 overflow-auto">
+                <table className="w-full min-w-[520px] text-left text-xs">
                   <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-2.5">Date</th>

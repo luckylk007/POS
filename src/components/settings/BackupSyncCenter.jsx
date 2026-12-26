@@ -244,10 +244,19 @@ export default function BackupSyncCenter() {
   };
 
   const activeSession = getStoreSession();
+  const vis =
+    storeInfo?.backupConfig?.visibility ||
+    activeSession?.store?.backupConfig?.visibility ||
+    {};
+  const showMysqlSync = Boolean(vis.mysqlSync);
+  const showJsonExport = Boolean(vis.jsonExport);
+  const showJsonImport = Boolean(vis.jsonImport);
+  const showGoogleDrive = Boolean(vis.googleDrive);
 
   return (
     <div className="space-y-5">
-      {/* Hostinger Multi-Tenant MySQL Delta Sync */}
+      {/* Hostinger Multi-Tenant MySQL Delta Sync (Controlled by Super Admin) */}
+      {showMysqlSync && (
       <div className="rounded-2xl border border-indigo-200 bg-white p-5 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-slate-900">
@@ -351,9 +360,12 @@ export default function BackupSyncCenter() {
           )}
         </div>
       </div>
+      )}
 
-      {/* 1 & 2: Manual JSON Export & Disaster Recovery Restore */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* 1 & 2: Manual JSON Export & Disaster Recovery Restore (Controlled by Super Admin) */}
+      {(showJsonExport || showJsonImport) && (
+      <div className={`grid grid-cols-1 gap-4 ${showJsonExport && showJsonImport ? 'lg:grid-cols-2' : ''}`}>
+        {showJsonExport && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
           <div className="flex items-center gap-2 font-bold text-slate-900">
             <Download className="h-5 w-5 text-indigo-600" />
@@ -372,7 +384,9 @@ export default function BackupSyncCenter() {
             <Download className="h-4 w-4" /> Download Full Backup (.json)
           </button>
         </div>
+        )}
 
+        {showJsonImport && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
           <div className="flex items-center gap-2 font-bold text-slate-900">
             <Upload className="h-5 w-5 text-emerald-600" />
@@ -387,14 +401,16 @@ export default function BackupSyncCenter() {
             <input type="file" accept=".json,application/json" onChange={handleFileUpload} className="hidden" />
           </label>
         </div>
+        )}
       </div>
+      )}
 
-      {/* 3: Daily Automatic Local Download */}
+      {/* 3: Daily Automatic Local Download (Always Visible) */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-slate-900">
             <Clock className="h-5 w-5 text-amber-600" />
-            <span>3. Daily Automatic Local Download</span>
+            <span>Daily Automatic Local Download</span>
           </div>
           <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-800">
             <input
@@ -423,7 +439,8 @@ export default function BackupSyncCenter() {
         </div>
       </div>
 
-      {/* 4: Zero-Backend Google Drive Auto-Backup */}
+      {/* 4: Zero-Backend Google Drive Auto-Backup (Controlled by Super Admin) */}
+      {showGoogleDrive && (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-slate-900">
@@ -594,6 +611,7 @@ export default function BackupSyncCenter() {
           </div>
         )}
       </div>
+      )}
 
       {/* Restore Validation Preview Modal */}
       {restorePreview && (

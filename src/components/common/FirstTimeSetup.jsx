@@ -6,7 +6,7 @@ import { loginStoreWithServer } from '../../services/mysqlSyncService';
 import { hashLocalVerifier } from '../../utils/passwordHash';
 import { useApp } from '../../context/AppContext';
 
-export default function FirstTimeSetup({ onComplete }) {
+export default function FirstTimeSetup({ onComplete, onBackToLogin }) {
   const { addToast } = useApp();
   const [storeName, setStoreName] = useState('');
   const [currencySymbol, setCurrencySymbol] = useState('₹');
@@ -14,17 +14,15 @@ export default function FirstTimeSetup({ onComplete }) {
   const [storeAddress, setStoreAddress] = useState('');
   const [storeGstin, setStoreGstin] = useState('');
 
-  const [adminName, setAdminName] = useState('Owner');
+  const [adminName, setAdminName] = useState('Admin');
   const [adminPin, setAdminPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
-  const [cashierName, setCashierName] = useState('');
-  const [cashierPin, setCashierPin] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [mysqlModalOpen, setMysqlModalOpen] = useState(false);
   const [mysqlUrl, setMysqlUrl] = useState(`${window.location.origin}/api`);
-  const [mysqlStoreCode, setMysqlStoreCode] = useState('LC001');
+  const [mysqlStoreCode, setMysqlStoreCode] = useState('');
   const [mysqlUsername, setMysqlUsername] = useState('');
   const [mysqlPassword, setMysqlPassword] = useState('');
 
@@ -71,11 +69,7 @@ export default function FirstTimeSetup({ onComplete }) {
       return;
     }
     if (adminPin.trim() !== confirmPin.trim()) {
-      setError('Admin PIN and confirmation PIN do not match.');
-      return;
-    }
-    if (cashierName.trim() && cashierPin.trim().length < 4) {
-      setError('Cashier PIN must be at least 4 digits (or leave Cashier blank).');
+      setError('Admin password and confirmation do not match.');
       return;
     }
 
@@ -100,21 +94,8 @@ export default function FirstTimeSetup({ onComplete }) {
         isActive: true,
         createdAt: now,
       };
-      const usersToCreate = [adminUser];
 
-      if (cashierName.trim()) {
-        const cashierId = generateId('usr');
-        usersToCreate.push({
-          id: cashierId,
-          name: cashierName.trim(),
-          role: 'cashier',
-          passwordVerifier: await hashLocalVerifier(cashierId, cashierPin.trim()),
-          isActive: true,
-          createdAt: now,
-        });
-      }
-
-      await db.users.bulkPut(usersToCreate);
+      await db.users.bulkPut([adminUser]);
       localStorage.removeItem('omnipos_factory_reset');
       localStorage.removeItem('omnipos_active_user_id');
       addToast(`${storeName.trim()} setup complete! Please login with your password.`, 'success');
@@ -176,6 +157,15 @@ export default function FirstTimeSetup({ onComplete }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onBackToLogin && (
+              <button
+                type="button"
+                onClick={onBackToLogin}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50"
+              >
+                Back to Login / Super Admin
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMysqlModalOpen(true)}
@@ -320,33 +310,6 @@ export default function FirstTimeSetup({ onComplete }) {
                 />
               </div>
             </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-2 border-t border-slate-200">
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Optional Front-Desk Cashier Name
-                </label>
-                <input
-                  type="text"
-                  value={cashierName}
-                  onChange={(e) => setCashierName(e.target.value)}
-                  placeholder="Leave blank to add later"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Cashier Password / PIN (4+ chars)
-                </label>
-                <input
-                  type="password"
-                  value={cashierPin}
-                  onChange={(e) => setCashierPin(e.target.value)}
-                  placeholder="Optional"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                />
-              </div>
-            </div>
           </div>
 
           <div className="flex items-center justify-between pt-1">
@@ -381,7 +344,7 @@ export default function FirstTimeSetup({ onComplete }) {
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Pull your existing products, invoices, Khata, and staff accounts from Hostinger MySQL onto this device.
+              Pull your existing products, invoices, Khata, and single Admin account from Hostinger MySQL onto this device.
             </p>
             <div>
               <label className="mb-1 block text-xs font-semibold">Hostinger API URL</label>
@@ -401,7 +364,7 @@ export default function FirstTimeSetup({ onComplete }) {
                 required
                 value={mysqlStoreCode}
                 onChange={(e) => setMysqlStoreCode(e.target.value.toUpperCase())}
-                placeholder="LC001"
+                placeholder="STORE01"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
               />
             </div>

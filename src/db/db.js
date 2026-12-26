@@ -71,7 +71,7 @@ export function setTerminalCode(code) {
 }
 
 export const DEFAULT_SETTINGS = {
-  storeName: 'LC digital solutions',
+  storeName: 'OmniPOS Store',
   storeTagline: '',
   storeAddress: '',
   storePhone: '',

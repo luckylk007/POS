@@ -202,7 +202,7 @@ export default function EodRegisterView() {
               <p className="text-sm text-slate-600">
                 Open today's cash drawer to start tracking cash sales, expenses, and EOD reconciliation.
               </p>
-              <div className="flex items-end gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-end gap-3">
                 <div className="flex-1">
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
                     Opening Cash Float ({sym})
@@ -270,7 +270,7 @@ export default function EodRegisterView() {
               <div className="rounded-xl border border-slate-200 p-3.5 space-y-2.5">
                 <h4 className="text-xs font-bold text-slate-700">Drawer Cash Expenses</h4>
                 {todayRegister.status === 'open' && (
-                  <form onSubmit={handleAddExpense} className="flex gap-2">
+                  <form onSubmit={handleAddExpense} className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
                       value={expenseDesc}
@@ -278,21 +278,23 @@ export default function EodRegisterView() {
                       placeholder="Expense description (e.g., Tea, Freight)"
                       className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                     />
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={expenseAmt}
-                      onChange={(e) => setExpenseAmt(e.target.value)}
-                      placeholder="Amt"
-                      className="w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Add
-                    </button>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={expenseAmt}
+                        onChange={(e) => setExpenseAmt(e.target.value)}
+                        placeholder="Amt"
+                        className="flex-1 sm:w-24 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-white shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add
+                      </button>
+                    </div>
                   </form>
                 )}
                 <div className="space-y-1 max-h-32 overflow-y-auto text-xs">

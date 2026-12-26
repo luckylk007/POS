@@ -267,29 +267,29 @@ export default function DashboardView() {
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto pr-1 pb-2">
       {/* Quick Shortcut Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex w-full sm:w-auto items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
           <button
             onClick={() => setActiveTab('pos')}
-            className="inline-flex items-center gap-2 rounded-2xl bg-[#222026] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#35323C] transition"
+            className="shrink-0 inline-flex items-center gap-2 rounded-2xl bg-[#222026] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#35323C] transition"
           >
             <ShoppingBag className="h-3.5 w-3.5 text-[#DBD3F5]" /> New Bill (POS)
           </button>
           <button
             onClick={() => setActiveTab('inventory')}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3.5 py-2 text-xs font-semibold text-[#222026] hover:border-[#877FC1] transition"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3.5 py-2 text-xs font-semibold text-[#222026] hover:border-[#877FC1] transition"
           >
             <Package className="h-3.5 w-3.5 text-[#877FC1]" /> Add / Manage Items
           </button>
           <button
             onClick={() => setActiveTab('purchases')}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3.5 py-2 text-xs font-semibold text-[#222026] hover:border-[#877FC1] transition"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3.5 py-2 text-xs font-semibold text-[#222026] hover:border-[#877FC1] transition"
           >
             <Truck className="h-3.5 w-3.5 text-[#877FC1]" /> Stock Inward
           </button>
           <button
             onClick={() => setActiveTab('khata')}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3.5 py-2 text-xs font-semibold text-[#222026] hover:border-[#877FC1] transition"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-2xl border border-[#ECECEF] bg-white px-3.5 py-2 text-xs font-semibold text-[#222026] hover:border-[#877FC1] transition"
           >
             <BookOpen className="h-3.5 w-3.5 text-[#877FC1]" /> Khata Ledger
           </button>
@@ -362,7 +362,8 @@ export default function DashboardView() {
               </div>
             </div>
 
-            <div className="relative pt-12">
+            <div className="overflow-x-auto no-scrollbar -mx-1 px-1">
+            <div className={`relative pt-12 ${analyticsRange === 'year' ? 'min-w-[460px] sm:min-w-0' : ''}`}>
               <div
                 className={`grid items-end gap-2 sm:gap-3 h-44 ${
                   analyticsRange === '7d' ? 'grid-cols-7' : 'grid-cols-12'
@@ -381,6 +382,7 @@ export default function DashboardView() {
                       key={bar.key}
                       onMouseEnter={() => setHoveredBarIdx(idx)}
                       onMouseLeave={() => setHoveredBarIdx(null)}
+                      onClick={() => setHoveredBarIdx(idx)}
                       className="relative flex h-full flex-col items-center justify-end gap-2 cursor-pointer group"
                     >
                       {isActive && (
@@ -430,6 +432,7 @@ export default function DashboardView() {
                   );
                 })}
               </div>
+            </div>
             </div>
           </div>
 
@@ -781,6 +784,7 @@ export default function DashboardView() {
                       key={idx}
                       onMouseEnter={() => setHoveredRevIdx(idx)}
                       onMouseLeave={() => setHoveredRevIdx(null)}
+                      onClick={() => setHoveredRevIdx(idx)}
                       className="relative flex h-full flex-col items-center justify-end gap-1.5 cursor-pointer"
                     >
                       {isActive && (

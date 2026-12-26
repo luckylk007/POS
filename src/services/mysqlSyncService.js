@@ -196,8 +196,51 @@ export async function testMysqlConnection(apiBaseUrl) {
   });
 }
 
+export const DEFAULT_BACKUP_CONFIG = {
+  visibility: {
+    mysqlSync: false,
+    jsonExport: false,
+    jsonImport: false,
+    googleDrive: false,
+  },
+  mysqlAutoSync: true,
+  mysqlApiBaseUrl: '',
+  dailyLocalBackupEnabled: false,
+  dailyLocalBackupTime: '21:00',
+  googleClientId: '',
+  googleDriveAutoBackupEnabled: false,
+  googleDriveAutoPruneCount: 15,
+  updatedAt: 0,
+};
+
+async function applyStoreBackupConfigToLocalSettings(store, force = false) {
+  const bc = store?.backupConfig;
+  if (!bc || !store?.id) return;
+
+  const appliedKey = getStoreKey('bc_applied', store.id);
+  const lastApplied = Number(localStorage.getItem(appliedKey) || 0);
+  const remoteUpdatedAt = Number(bc.updatedAt || 0);
+
+  if (!force && remoteUpdatedAt <= lastApplied) return;
+
+  const updates = {
+    mysqlAutoSync: bc.mysqlAutoSync !== false,
+    dailyLocalBackupEnabled: Boolean(bc.dailyLocalBackupEnabled),
+    dailyLocalBackupTime: bc.dailyLocalBackupTime || '21:00',
+    googleClientId: bc.googleClientId || '',
+    googleDriveAutoBackupEnabled: Boolean(bc.googleDriveAutoBackupEnabled),
+    googleDriveAutoPruneCount: Number(bc.googleDriveAutoPruneCount || 15),
+  };
+  if (bc.mysqlApiBaseUrl) {
+    updates.mysqlApiBaseUrl = bc.mysqlApiBaseUrl;
+  }
+
+  await saveSettingsBulk(updates);
+  localStorage.setItem(appliedKey, String(remoteUpdatedAt || Date.now()));
+}
+
 /**
- * Authenticates a store user against Hostinger auth.php.
+ * Authenticates a store admin against Hostinger auth.php.
  * Guarantees strict cross-store isolation: switching Store ID wipes local IndexedDB before pulling.
  */
 export async function loginStoreWithServer({ storeCode, name, password, apiBaseUrl }) {
@@ -239,9 +282,10 @@ export async function loginStoreWithServer({ storeCode, name, password, apiBaseU
       await saveSettingsBulk({
         mysqlEnabled: true,
         mysqlApiBaseUrl: base,
-        mysqlAutoSync: true,
+        mysqlAutoSync: res.store?.backupConfig?.mysqlAutoSync !== false,
         storeName: res.store.storeName,
       });
+      await applyStoreBackupConfigToLocalSettings(res.store, true);
     } finally {
       isApplyingRemotePull = false;
     }
@@ -277,58 +321,6 @@ export async function changeOwnPassword({ currentPassword, newPassword, user }) 
   isApplyingRemotePull = true;
   try {
     await db.users.update(user.id, { passwordVerifier: verifier, pin: undefined });
-  } finally {
-    isApplyingRemotePull = false;
-  }
-}
-
-export async function createStaffAccount({ id, name, role, password }) {
-  const session = getStoreSession();
-  let createdUser = {
-    id,
-    name: name.trim(),
-    role,
-    passwordVerifier: await hashLocalVerifier(id, password),
-    isActive: true,
-    createdAt: new Date().toISOString(),
-  };
-
-  if (session?.token && navigator.onLine) {
-    const res = await rawApiFetch(session.apiBaseUrl, 'auth.php?action=create_staff', {
-      token: session.token,
-      method: 'POST',
-      body: { id, name: name.trim(), role, password },
-    });
-    if (res.user) {
-      createdUser = {
-        ...res.user,
-        passwordVerifier: await hashLocalVerifier(res.user.id, password),
-      };
-    }
-  }
-
-  isApplyingRemotePull = true;
-  try {
-    await db.users.put(createdUser);
-  } finally {
-    isApplyingRemotePull = false;
-  }
-  return createdUser;
-}
-
-export async function resetStaffPassword({ targetUserId, newPassword }) {
-  const session = getStoreSession();
-  if (session?.token && navigator.onLine) {
-    await rawApiFetch(session.apiBaseUrl, 'auth.php?action=reset_staff_password', {
-      token: session.token,
-      method: 'POST',
-      body: { targetUserId, newPassword },
-    });
-  }
-  const verifier = await hashLocalVerifier(targetUserId, newPassword);
-  isApplyingRemotePull = true;
-  try {
-    await db.users.update(targetUserId, { passwordVerifier: verifier, pin: undefined });
   } finally {
     isApplyingRemotePull = false;
   }
@@ -540,9 +532,10 @@ export async function pullDeltaFromMysql({ fullPull = false } = {}) {
         await db[tomb.table].delete(tomb.id);
       }
 
-      // Update local store subscription snapshot
+      // Update local store subscription & Super Admin backup config snapshot
       if (result.store) {
         saveStoreSession({ ...session, store: result.store });
+        await applyStoreBackupConfigToLocalSettings(result.store, false);
       }
 
       await saveSettingsBulk({
@@ -721,6 +714,26 @@ export async function superAdminChangePassword(payload) {
   const sa = getSuperAdminSession();
   if (!sa?.token) throw new Error('Super Admin not authenticated.');
   return rawApiFetch(sa.apiBaseUrl, 'auth.php?action=super_change_password', {
+    token: sa.token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function superAdminUpdateStoreBackupConfig(payload) {
+  const sa = getSuperAdminSession();
+  if (!sa?.token) throw new Error('Super Admin not authenticated.');
+  return rawApiFetch(sa.apiBaseUrl, 'superadmin.php?action=update_store_backup_config', {
+    token: sa.token,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function superAdminDeleteStore(payload) {
+  const sa = getSuperAdminSession();
+  if (!sa?.token) throw new Error('Super Admin not authenticated.');
+  return rawApiFetch(sa.apiBaseUrl, 'superadmin.php?action=delete_store', {
     token: sa.token,
     method: 'POST',
     body: payload,

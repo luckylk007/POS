@@ -826,7 +826,7 @@ export default function ProductFormModal({ isOpen, onClose, editProduct = null, 
           </div>
         </form>
 
-        <div className="flex items-center justify-end gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4">
+        <div className="flex items-center justify-end gap-3 border-t border-slate-200 bg-slate-50 px-4 sm:px-6 py-3.5 sm:py-4">
           <button
             type="button"
             onClick={onClose}

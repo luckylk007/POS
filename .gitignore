@@ -6,11 +6,17 @@ dist/
 dist-ssr/
 *.zip
 
-# Local env & server credential files
+# Local env, server credentials & database/backup data files
 .env
 .env.local
 .env.*.local
-public/api/config.php
+**/config.php
+POS_Full_Backup_*.json
+*Backup*.json
+*.sql.gz
+*.db
+*.sqlite
+*.bak
 
 # Editor & OS files
 .vscode/*

@@ -12,13 +12,22 @@ import {
   Sparkles,
   X,
   Lock,
+  SlidersHorizontal,
+  Trash2,
+  Eye,
+  EyeOff,
+  Database,
+  Cloud,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
+  DEFAULT_BACKUP_CONFIG,
   superAdminChangePassword,
   superAdminCreateStore,
+  superAdminDeleteStore,
   superAdminListStores,
   superAdminResetStorePassword,
+  superAdminUpdateStoreBackupConfig,
   superAdminUpdateSubscription,
 } from '../../services/mysqlSyncService';
 import { daysUntil, formatDate } from '../../utils/formatters';
@@ -59,6 +68,14 @@ export default function SuperAdminDashboard() {
 
   const [resetStore, setResetStore] = useState(null);
   const [resetPass, setResetPass] = useState('');
+
+  const [configStore, setConfigStore] = useState(null);
+  const [backupForm, setBackupForm] = useState(DEFAULT_BACKUP_CONFIG);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteConfirmCode, setDeleteConfirmCode] = useState('');
+  const [deletingStore, setDeletingStore] = useState(false);
 
   const [changeMyPassOpen, setChangeMyPassOpen] = useState(false);
   const [myPassForm, setMyPassForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
@@ -182,6 +199,66 @@ export default function SuperAdminDashboard() {
     }
   };
 
+  const openBackupConfigModal = (store) => {
+    const bc = store.backupConfig || DEFAULT_BACKUP_CONFIG;
+    setConfigStore(store);
+    setBackupForm({
+      visibility: {
+        mysqlSync: Boolean(bc.visibility?.mysqlSync),
+        jsonExport: Boolean(bc.visibility?.jsonExport),
+        jsonImport: Boolean(bc.visibility?.jsonImport),
+        googleDrive: Boolean(bc.visibility?.googleDrive),
+      },
+      mysqlAutoSync: bc.mysqlAutoSync !== false,
+      mysqlApiBaseUrl: bc.mysqlApiBaseUrl || '',
+      dailyLocalBackupEnabled: Boolean(bc.dailyLocalBackupEnabled),
+      dailyLocalBackupTime: bc.dailyLocalBackupTime || '21:00',
+      googleClientId: bc.googleClientId || '',
+      googleDriveAutoBackupEnabled: Boolean(bc.googleDriveAutoBackupEnabled),
+      googleDriveAutoPruneCount: Number(bc.googleDriveAutoPruneCount || 15),
+    });
+  };
+
+  const handleSaveBackupConfig = async (e) => {
+    e.preventDefault();
+    if (!configStore) return;
+    setSavingConfig(true);
+    try {
+      await superAdminUpdateStoreBackupConfig({
+        storeId: configStore.id,
+        backupConfig: backupForm,
+      });
+      addToast(`Backup & Sync options updated for ${configStore.storeName}.`, 'success');
+      setConfigStore(null);
+      loadStores();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleDeleteStore = async (e) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    if (deleteConfirmCode.trim().toUpperCase() !== deleteTarget.storeCode.toUpperCase()) {
+      addToast(`Type ${deleteTarget.storeCode} to confirm permanent deletion.`, 'error');
+      return;
+    }
+    setDeletingStore(true);
+    try {
+      await superAdminDeleteStore({ storeId: deleteTarget.id });
+      addToast(`Deleted ${deleteTarget.storeName} (${deleteTarget.storeCode}) and all its data.`, 'success');
+      setDeleteTarget(null);
+      setDeleteConfirmCode('');
+      loadStores();
+    } catch (err) {
+      addToast(err.message, 'error');
+    } finally {
+      setDeletingStore(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F5F6FA] text-[#222026]">
       {/* Top Bar */}
@@ -274,15 +351,118 @@ export default function SuperAdminDashboard() {
           </div>
         </div>
 
-        {/* Stores Table */}
-        <div className="overflow-hidden rounded-[24px] border border-[#ECECEF] bg-white shadow-xs">
+        {/* Mobile Store Cards (< md) */}
+        <div className="md:hidden space-y-3">
+          {filtered.map((s) => {
+            const days = daysUntil(s.subscriptionExpiresAt);
+            const expired = days !== null && days < 0;
+            const active = s.status === 'active' && !expired;
+            const v = s.backupConfig?.visibility || {};
+            const extraVis = [v.mysqlSync, v.jsonExport, v.jsonImport, v.googleDrive].filter(Boolean).length;
+            return (
+              <div
+                key={s.id}
+                className="rounded-2xl border border-[#ECECEF] bg-white p-4 shadow-xs space-y-3 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EDE9FA] text-[#222026]">
+                      <Building2 className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-sm text-[#222026] truncate">{s.storeName}</div>
+                      <div className="font-mono text-[11px] font-bold text-[#877FC1]">
+                        Code: {s.storeCode}
+                      </div>
+                    </div>
+                  </div>
+                  {active ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                      <CheckCircle2 className="h-3 w-3" /> ACTIVE
+                    </span>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">
+                      <ShieldAlert className="h-3 w-3" />{' '}
+                      {s.status === 'suspended' ? 'SUSPENDED' : 'EXPIRED'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F8F8FC] p-2.5 text-[11px]">
+                  <div>
+                    <div className="text-[#8E8D94]">Admin Login</div>
+                    <div className="font-bold text-[#222026] truncate">{s.adminUser?.name || '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#8E8D94]">Plan / Expiry</div>
+                    <div className="font-bold text-[#222026]">
+                      {s.planName} • {expired ? `Exp ${Math.abs(days)}d` : `${days}d left`}
+                    </div>
+                  </div>
+                  <div className="col-span-2 text-[10px] text-[#6F6D78]">
+                    Backup Tab: {extraVis === 0 ? 'Daily Local Only' : `Daily Local + ${extraVis} extra`}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => openBackupConfigModal(s)}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl bg-slate-900 px-2.5 py-2 font-bold text-white"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-[#DBD3F5]" /> Backup & Sync
+                  </button>
+                  <button
+                    onClick={() => {
+                      setEditSubStore(s);
+                      setSubForm({
+                        status: s.status,
+                        planName: s.planName || 'Yearly',
+                        subscriptionExpiresAt: s.subscriptionExpiresAt,
+                        notes: s.notes || '',
+                      });
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#EDE9FA] px-2.5 py-2 font-bold text-[#222026]"
+                  >
+                    <Calendar className="h-3.5 w-3.5" /> Manage Plan
+                  </button>
+                  <button
+                    onClick={() => {
+                      setResetStore(s);
+                      setResetPass('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#DCDCE2] bg-white px-2.5 py-2 font-semibold text-[#222026]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-[#877FC1]" /> Password
+                  </button>
+                  <button
+                    onClick={() => {
+                      setDeleteTarget(s);
+                      setDeleteConfirmCode('');
+                    }}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 font-bold text-rose-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && (
+            <div className="rounded-2xl border border-[#ECECEF] bg-white px-4 py-12 text-center text-xs text-[#8E8D94]">
+              No stores found. Click <b>Add New Store</b> to onboard your first client.
+            </div>
+          )}
+        </div>
+
+        {/* Tablet / Desktop Stores Table (>= md) */}
+        <div className="hidden md:block overflow-hidden rounded-[24px] border border-[#ECECEF] bg-white shadow-xs">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[#ECECEF] bg-[#F8F8FC] text-[11px] font-bold uppercase text-[#8E8D94]">
                 <tr>
                   <th className="px-4 py-3">Store</th>
-                  <th className="px-4 py-3">Owner / Admin</th>
-                  <th className="px-4 py-3">Plan</th>
+                  <th className="px-4 py-3">Single Admin</th>
+                  <th className="px-4 py-3">Plan & Backup Options</th>
                   <th className="px-4 py-3">Expires On</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
@@ -315,7 +495,17 @@ export default function SuperAdminDashboard() {
                           {s.ownerPhone ? ` • ${s.ownerPhone}` : ''}
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 font-semibold">{s.planName}</td>
+                      <td className="px-4 py-3.5">
+                        <div className="font-semibold">{s.planName}</div>
+                        <div className="text-[10px] text-[#8E8D94] mt-0.5">
+                          Visible:{' '}
+                          {(() => {
+                            const v = s.backupConfig?.visibility || {};
+                            const count = [v.mysqlSync, v.jsonExport, v.jsonImport, v.googleDrive].filter(Boolean).length;
+                            return count === 0 ? 'Daily Local Only' : `Daily Local + ${count} extra`;
+                          })()}
+                        </div>
+                      </td>
                       <td className="px-4 py-3.5">
                         <div className="font-semibold">{formatDate(s.subscriptionExpiresAt)}</div>
                         <div
@@ -342,30 +532,49 @@ export default function SuperAdminDashboard() {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3.5 text-right space-x-2">
-                        <button
-                          onClick={() => {
-                            setEditSubStore(s);
-                            setSubForm({
-                              status: s.status,
-                              planName: s.planName || 'Yearly',
-                              subscriptionExpiresAt: s.subscriptionExpiresAt,
-                              notes: s.notes || '',
-                            });
-                          }}
-                          className="inline-flex items-center gap-1 rounded-xl bg-[#EDE9FA] px-2.5 py-1.5 font-bold text-[#222026] hover:bg-[#DBD3F5]"
-                        >
-                          <Calendar className="h-3.5 w-3.5" /> Manage Plan
-                        </button>
-                        <button
-                          onClick={() => {
-                            setResetStore(s);
-                            setResetPass('');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[#DCDCE2] bg-white px-2.5 py-1.5 font-semibold text-[#222026] hover:bg-slate-50"
-                        >
-                          <KeyRound className="h-3.5 w-3.5 text-[#877FC1]" /> Reset Password
-                        </button>
+                      <td className="px-4 py-3.5 text-right">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => openBackupConfigModal(s)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-2.5 py-1.5 font-bold text-white hover:bg-slate-800"
+                            title="Configure & Show/Hide Store Backup/Sync Options"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5 text-[#DBD3F5]" /> Backup & Sync
+                          </button>
+                          <button
+                            onClick={() => {
+                              setEditSubStore(s);
+                              setSubForm({
+                                status: s.status,
+                                planName: s.planName || 'Yearly',
+                                subscriptionExpiresAt: s.subscriptionExpiresAt,
+                                notes: s.notes || '',
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#EDE9FA] px-2.5 py-1.5 font-bold text-[#222026] hover:bg-[#DBD3F5]"
+                          >
+                            <Calendar className="h-3.5 w-3.5" /> Plan
+                          </button>
+                          <button
+                            onClick={() => {
+                              setResetStore(s);
+                              setResetPass('');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-xl border border-[#DCDCE2] bg-white px-2.5 py-1.5 font-semibold text-[#222026] hover:bg-slate-50"
+                          >
+                            <KeyRound className="h-3.5 w-3.5 text-[#877FC1]" /> Password
+                          </button>
+                          <button
+                            onClick={() => {
+                              setDeleteTarget(s);
+                              setDeleteConfirmCode('');
+                            }}
+                            className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+                            title="Delete Store & All Data"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -397,7 +606,7 @@ export default function SuperAdminDashboard() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block font-semibold">Store Code * (Unique)</label>
                 <input
@@ -407,7 +616,7 @@ export default function SuperAdminDashboard() {
                   onChange={(e) =>
                     setCreateForm((f) => ({ ...f, storeCode: e.target.value.toUpperCase() }))
                   }
-                  placeholder="e.g., LC002"
+                  placeholder="e.g., STORE01"
                   className="w-full rounded-xl border border-[#DCDCE2] px-3 py-2 font-mono uppercase"
                 />
               </div>
@@ -424,7 +633,7 @@ export default function SuperAdminDashboard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="mb-1 block font-semibold">Owner Name</label>
                 <input
@@ -454,7 +663,7 @@ export default function SuperAdminDashboard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block font-semibold">Subscription Plan</label>
                 <select
@@ -553,7 +762,7 @@ export default function SuperAdminDashboard() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block font-semibold">Status</label>
                 <select
@@ -679,6 +888,287 @@ export default function SuperAdminDashboard() {
                 className="rounded-xl bg-[#222026] px-5 py-2 font-bold text-white"
               >
                 Reset Password
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Per-Store Backup & Sync Options + Show/Hide Controls */}
+      {configStore && (
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#222026]/55 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveBackupConfig}
+            className="animate-modal-pop max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl space-y-5 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-[#ECECEF] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#222026]">
+                  Backup & Sync Options — {configStore.storeName}
+                </h3>
+                <p className="text-[11px] text-[#8E8D94]">
+                  Store Code: <b className="font-mono text-[#877FC1]">{configStore.storeCode}</b> • Configure per-store sync/cloud backup settings & choose which options appear in this store&apos;s Backup &amp; Sync Center.
+                </p>
+              </div>
+              <button type="button" onClick={() => setConfigStore(null)}>
+                <X className="h-5 w-5 text-[#8E8D94]" />
+              </button>
+            </div>
+
+            {/* Show / Hide Toggles for Store UI */}
+            <div className="rounded-2xl border border-[#DBD3F5] bg-[#F4F2FC]/60 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-[#222026] flex items-center gap-1.5">
+                  <Eye className="h-4 w-4 text-[#877FC1]" />
+                  <span>Show / Hide Options in Store&apos;s Backup &amp; Sync Center</span>
+                </div>
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                  Daily Auto Local Download = Always Shown
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {[
+                  {
+                    key: 'mysqlSync',
+                    title: 'Hostinger MySQL Cloud Sync',
+                    desc: 'Show/hide DB URL, Test DB, Push & Pull buttons in store UI',
+                  },
+                  {
+                    key: 'jsonExport',
+                    title: '1. Full JSON Export (Manual Backup)',
+                    desc: 'Show/hide manual full .json backup download button',
+                  },
+                  {
+                    key: 'jsonImport',
+                    title: '2. Full JSON Import / Restore',
+                    desc: 'Show/hide Replace/Merge JSON restore tool in store UI',
+                  },
+                  {
+                    key: 'googleDrive',
+                    title: '4. Google Drive Cloud Backup',
+                    desc: 'Show/hide Google Drive OAuth setup & cloud restore card',
+                  },
+                ].map((opt) => {
+                  const shown = Boolean(backupForm.visibility?.[opt.key]);
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() =>
+                        setBackupForm((f) => ({
+                          ...f,
+                          visibility: { ...f.visibility, [opt.key]: !shown },
+                        }))
+                      }
+                      className={`flex items-start justify-between gap-2 rounded-xl border p-3 text-left transition ${
+                        shown
+                          ? 'border-emerald-300 bg-emerald-50/70'
+                          : 'border-[#DCDCE2] bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div>
+                        <div className="font-bold text-[#222026]">{opt.title}</div>
+                        <div className="text-[10px] text-[#6F6D78] mt-0.5">{opt.desc}</div>
+                      </div>
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          shown
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {shown ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                        {shown ? 'SHOWN' : 'HIDDEN'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Per-Store MySQL Sync Config */}
+            <div className="rounded-2xl border border-[#ECECEF] p-4 space-y-3">
+              <div className="flex items-center gap-1.5 font-bold text-[#222026]">
+                <Database className="h-4 w-4 text-indigo-600" />
+                <span>MySQL Cloud Sync Settings (Per Store)</span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-center">
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-[#F5F6FA] px-3 py-2.5 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(backupForm.mysqlAutoSync)}
+                    onChange={(e) =>
+                      setBackupForm((f) => ({ ...f, mysqlAutoSync: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded text-indigo-600"
+                  />
+                  <span>Auto Delta-Sync every change to MySQL</span>
+                </label>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#6F6D78]">
+                    Custom API Base URL (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={backupForm.mysqlApiBaseUrl}
+                    onChange={(e) =>
+                      setBackupForm((f) => ({ ...f, mysqlApiBaseUrl: e.target.value }))
+                    }
+                    placeholder="Default: current site /api"
+                    className="w-full rounded-xl border border-[#DCDCE2] px-3 py-1.5 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Per-Store Google Drive Cloud Backup Config */}
+            <div className="rounded-2xl border border-[#ECECEF] p-4 space-y-3">
+              <div className="flex items-center gap-1.5 font-bold text-[#222026]">
+                <Cloud className="h-4 w-4 text-sky-600" />
+                <span>Google Drive Cloud Backup Settings (Per Store)</span>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#6F6D78]">
+                  Google OAuth 2.0 Client ID for this store
+                </label>
+                <input
+                  type="text"
+                  value={backupForm.googleClientId}
+                  onChange={(e) =>
+                    setBackupForm((f) => ({ ...f, googleClientId: e.target.value }))
+                  }
+                  placeholder="1234567890-abcdefg.apps.googleusercontent.com"
+                  className="w-full rounded-xl border border-[#DCDCE2] px-3 py-2 font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-center">
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-[#F5F6FA] px-3 py-2.5 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(backupForm.googleDriveAutoBackupEnabled)}
+                    onChange={(e) =>
+                      setBackupForm((f) => ({
+                        ...f,
+                        googleDriveAutoBackupEnabled: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 rounded text-sky-600"
+                  />
+                  <span>Daily Auto-Backup to Drive (24h)</span>
+                </label>
+                <div className="flex items-center justify-between rounded-xl bg-[#F5F6FA] px-3 py-2">
+                  <span className="font-semibold text-[#6F6D78]">Auto-Prune (Keep Latest):</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={backupForm.googleDriveAutoPruneCount}
+                    onChange={(e) =>
+                      setBackupForm((f) => ({
+                        ...f,
+                        googleDriveAutoPruneCount: Math.max(1, Number(e.target.value || 15)),
+                      }))
+                    }
+                    className="w-16 rounded-lg border border-[#DCDCE2] bg-white px-2 py-1 text-center font-bold"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Per-Store Daily Local Download Defaults */}
+            <div className="rounded-2xl border border-[#ECECEF] p-4 space-y-2">
+              <div className="font-bold text-[#222026]">
+                Daily Automatic Local Download Default (Store Settings)
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-center">
+                <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-[#F5F6FA] px-3 py-2.5 font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(backupForm.dailyLocalBackupEnabled)}
+                    onChange={(e) =>
+                      setBackupForm((f) => ({ ...f, dailyLocalBackupEnabled: e.target.checked }))
+                    }
+                    className="h-4 w-4 rounded text-amber-600"
+                  />
+                  <span>Enable Daily Auto-Download</span>
+                </label>
+                <div className="flex items-center justify-between rounded-xl bg-[#F5F6FA] px-3 py-2">
+                  <span className="font-semibold text-[#6F6D78]">Preferred Daily Time:</span>
+                  <input
+                    type="time"
+                    value={backupForm.dailyLocalBackupTime || '21:00'}
+                    onChange={(e) =>
+                      setBackupForm((f) => ({ ...f, dailyLocalBackupTime: e.target.value }))
+                    }
+                    className="rounded-lg border border-[#DCDCE2] bg-white px-2.5 py-1 font-semibold"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfigStore(null)}
+                className="rounded-xl border border-[#DCDCE2] px-4 py-2 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingConfig}
+                className="rounded-xl bg-[#222026] px-5 py-2 font-bold text-white hover:bg-[#35323C] disabled:opacity-50"
+              >
+                {savingConfig ? 'Saving...' : 'Save Store Options'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Store & All Data Modal */}
+      {deleteTarget && (
+        <div className="animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#222026]/55 p-4 backdrop-blur-xs">
+          <form
+            onSubmit={handleDeleteStore}
+            className="animate-modal-pop w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-rose-700">Delete Store Permanently</h3>
+              <button type="button" onClick={() => setDeleteTarget(null)}>
+                <X className="h-5 w-5 text-[#8E8D94]" />
+              </button>
+            </div>
+            <p className="text-[#6F6D78] leading-relaxed">
+              This will permanently delete <b>{deleteTarget.storeName}</b> (
+              <span className="font-mono font-bold text-rose-700">{deleteTarget.storeCode}</span>)
+              and all its MySQL products, invoices, customers, suppliers, and login account. Type{' '}
+              <b>{deleteTarget.storeCode}</b> below to confirm:
+            </p>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={deleteConfirmCode}
+              onChange={(e) => setDeleteConfirmCode(e.target.value.toUpperCase())}
+              placeholder={`Type ${deleteTarget.storeCode}`}
+              className="w-full rounded-xl border border-rose-300 px-3 py-2.5 text-center font-mono text-sm font-bold uppercase focus:border-rose-500 focus:outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-xl border border-[#DCDCE2] px-4 py-2 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deletingStore}
+                className="rounded-xl bg-rose-600 px-5 py-2 font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deletingStore ? 'Deleting...' : 'Delete Permanently'}
               </button>
             </div>
           </form>

@@ -167,7 +167,7 @@ export default function PurchasesView() {
       </div>
 
       {tab === 'new' ? (
-        <form onSubmit={handleReceivePo} className="flex flex-1 flex-col gap-4 overflow-hidden">
+        <form onSubmit={handleReceivePo} className="flex flex-1 flex-col gap-3 sm:gap-4 overflow-y-auto lg:overflow-hidden">
           <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-4">
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">Supplier</label>
@@ -220,7 +220,7 @@ export default function PurchasesView() {
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+          <div className="lg:flex-1 lg:overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3">
             {poItems.length === 0 ? (
               <div className="py-12 text-center text-sm text-slate-400">
                 Select products above or click "Auto-Fill Low Stock" to build a Purchase Order.
@@ -434,7 +434,33 @@ export default function PurchasesView() {
         </form>
       ) : (
         <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
-          <table className="w-full text-left text-xs">
+          {/* Mobile Cards (< md) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {purchases.map((po) => (
+              <div key={po.id} className="p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono font-bold text-slate-900">{po.poNumber}</span>
+                  <span className="text-[11px] text-slate-500">{formatDateTime(po.createdAt)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">{po.supplierName}</span>
+                  <span className="text-slate-500">{po.items?.length || 0} line(s)</span>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span>Total: <b>{formatCurrency(po.totalAmount, sym)}</b></span>
+                  <span className="text-emerald-700">Paid: <b>{formatCurrency(po.paidAmount, sym)}</b></span>
+                  <span className="font-bold text-rose-600">Due: {formatCurrency(po.balanceDue, sym)}</span>
+                </div>
+              </div>
+            ))}
+            {purchases.length === 0 && (
+              <div className="px-4 py-12 text-center text-slate-400">
+                No purchase orders recorded yet.
+              </div>
+            )}
+          </div>
+
+          <table className="hidden md:table w-full text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
               <tr>
                 <th className="px-4 py-3">PO Number</th>

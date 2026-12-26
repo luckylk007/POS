@@ -10,20 +10,28 @@ $config = loadConfig();
 sendCorsAndPreflight($config);
 $pdo = getPdo($config);
 $sa = requireSuperAdminAuth($config, $pdo);
+ensureStoresBackupConfigColumn($pdo);
 
 $action = $_GET['action'] ?? 'list_stores';
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && $action === 'list_stores') {
-    $stores = $pdo->query('SELECT * FROM `stores` ORDER BY `created_at` DESC')->fetchAll();
-    $adminStmt = $pdo->prepare('SELECT `id`, `name`, `is_active` FROM `users` WHERE `store_id` = :sid AND `role` = "admin" LIMIT 1');
+    try {
+        $stores = $pdo->query('SELECT * FROM `stores` ORDER BY `created_at` DESC')->fetchAll();
+        $adminStmt = $pdo->prepare('SELECT `id`, `name`, `is_active` FROM `users` WHERE `store_id` = :sid AND `role` = "admin" LIMIT 1');
 
-    $out = [];
-    foreach ($stores as $s) {
-        $adminStmt->execute([':sid' => $s['id']]);
-        $admin = $adminStmt->fetch();
-        $item = formatStorePublic($s);
-        $item['adminUser'] = $admin ? ['id' => $admin['id'], 'name' => $admin['name']] : null;
-        $out[] = $item;
+        $out = [];
+        foreach ($stores as $s) {
+            $adminStmt->execute([':sid' => $s['id']]);
+            $admin = $adminStmt->fetch();
+            $item = formatStorePublic($s);
+            $item['adminUser'] = $admin ? ['id' => $admin['id'], 'name' => $admin['name']] : null;
+            $out[] = $item;
+        }
+    } catch (PDOException $e) {
+        sendJson([
+            'ok' => false,
+            'error' => 'Database schema outdated (missing store_id/multi-tenant tables). Export JSON backup, drop old tables, and re-import hostinger/schema.sql in phpMyAdmin.',
+        ], 500);
     }
 
     sendJson(['ok' => true, 'stores' => $out, 'superAdmin' => $sa['username']]);
@@ -64,9 +72,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $pdo->beginTransaction();
         try {
+            $backupConfig = normalizeStoreBackupConfig($body['backupConfig'] ?? null);
+            $backupConfig['updatedAt'] = $nowMs;
             $pdo->prepare(
-                'INSERT INTO `stores` (`id`, `store_code`, `store_name`, `owner_name`, `owner_phone`, `owner_email`, `plan_name`, `status`, `subscription_start`, `subscription_expires_at`, `notes`, `created_at`, `updated_at`)
-                 VALUES (:id, :code, :sname, :oname, :ophone, :oemail, :plan, :st, :sstart, :sexp, :notes, :ca, :ua)'
+                'INSERT INTO `stores` (`id`, `store_code`, `store_name`, `owner_name`, `owner_phone`, `owner_email`, `plan_name`, `status`, `subscription_start`, `subscription_expires_at`, `notes`, `backup_config`, `created_at`, `updated_at`)
+                 VALUES (:id, :code, :sname, :oname, :ophone, :oemail, :plan, :st, :sstart, :sexp, :notes, :bcfg, :ca, :ua)'
             )->execute([
                 ':id' => $storeId,
                 ':code' => $storeCode,
@@ -79,6 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':sstart' => $today,
                 ':sexp' => $expiresAt,
                 ':notes' => $notes,
+                ':bcfg' => json_encode($backupConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 ':ca' => $nowIso,
                 ':ua' => $nowIso,
             ]);
@@ -149,6 +160,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute([':ph' => $hash, ':ms' => serverNowMs(), ':sid' => $storeId]);
 
         sendJson(['ok' => true, 'message' => 'Store Admin password reset successfully.']);
+    }
+
+    if ($action === 'update_store_backup_config') {
+        $storeId = trim((string)($body['storeId'] ?? ''));
+        if ($storeId === '') {
+            sendJson(['ok' => false, 'error' => 'storeId is required.'], 400);
+        }
+
+        $backupConfig = normalizeStoreBackupConfig($body['backupConfig'] ?? []);
+        $backupConfig['updatedAt'] = serverNowMs();
+
+        $stmt = $pdo->prepare(
+            'UPDATE `stores` SET `backup_config` = :bc, `updated_at` = :ua WHERE `id` = :id'
+        );
+        $stmt->execute([
+            ':bc' => json_encode($backupConfig, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ':ua' => gmdate('c'),
+            ':id' => $storeId,
+        ]);
+
+        sendJson(['ok' => true, 'backupConfig' => $backupConfig, 'message' => 'Store Backup & Sync options saved.']);
+    }
+
+    if ($action === 'delete_store') {
+        $storeId = trim((string)($body['storeId'] ?? ''));
+        if ($storeId === '') {
+            sendJson(['ok' => false, 'error' => 'storeId is required.'], 400);
+        }
+
+        $storeTables = [
+            'products', 'variants', 'batches', 'serials', 'sales', 'sale_returns',
+            'held_carts', 'purchases', 'stock_adjustments', 'customers', 'suppliers',
+            'khata_ledger', 'eod_registers', 'users', 'settings', 'sync_tombstones',
+        ];
+
+        $pdo->beginTransaction();
+        try {
+            foreach ($storeTables as $tbl) {
+                $pdo->prepare("DELETE FROM `{$tbl}` WHERE `store_id` = :sid")->execute([':sid' => $storeId]);
+            }
+            $pdo->prepare('DELETE FROM `stores` WHERE `id` = :sid')->execute([':sid' => $storeId]);
+            $pdo->commit();
+            sendJson(['ok' => true, 'message' => 'Store and all associated data deleted permanently.']);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            sendJson(['ok' => false, 'error' => 'Failed to delete store: ' . $e->getMessage()], 500);
+        }
     }
 }
 

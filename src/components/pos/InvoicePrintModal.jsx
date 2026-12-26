@@ -36,7 +36,7 @@ export default function InvoicePrintModal({ isOpen, onClose, sale }) {
                 Invoice #: <b>{sale.invoiceNumber}</b>
               </div>
               <div>Date: {formatDateTime(sale.createdAt)}</div>
-              <div>Cashier: {sale.cashierName}</div>
+              <div>Billed By: {sale.cashierName}</div>
             </div>
           </div>
 

@@ -18,11 +18,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && $action === 'pull') {
 
     foreach ($specs as $jsName => $spec) {
         $sqlTable = $spec['sql'];
+        $extraWhere = $jsName === 'users' ? ' AND `role` = "admin"' : '';
         if ($since > 0) {
-            $stmt = $pdo->prepare("SELECT * FROM `{$sqlTable}` WHERE `store_id` = :sid AND `server_updated_at` > :since");
+            $stmt = $pdo->prepare("SELECT * FROM `{$sqlTable}` WHERE `store_id` = :sid{$extraWhere} AND `server_updated_at` > :since");
             $stmt->execute([':sid' => $storeId, ':since' => $since]);
         } else {
-            $stmt = $pdo->prepare("SELECT * FROM `{$sqlTable}` WHERE `store_id` = :sid");
+            $stmt = $pdo->prepare("SELECT * FROM `{$sqlTable}` WHERE `store_id` = :sid{$extraWhere}");
             $stmt->execute([':sid' => $storeId]);
         }
         $rows = $stmt->fetchAll();
@@ -82,30 +83,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'push') {
             $rows = $payload['data'][$jsName] ?? null;
             if (!is_array($rows) || empty($rows)) continue;
 
-            // Only store admins can mutate users via sync
+            // Single-admin policy: users cannot be created or modified via generic sync
             if ($jsName === 'users') {
-                if ($auth['role'] !== 'admin') continue;
-                $stmt = $pdo->prepare(
-                    'INSERT INTO `users` (`store_id`, `id`, `name`, `role`, `password_hash`, `is_active`, `created_at`, `server_updated_at`)
-                     VALUES (:store_id, :id, :name, :role, :password_hash, :is_active, :created_at, :server_updated_at)
-                     ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `role` = VALUES(`role`), `is_active` = VALUES(`is_active`), `server_updated_at` = VALUES(`server_updated_at`)'
-                );
-                foreach ($rows as $row) {
-                    if (!is_array($row) || empty($row['id'])) continue;
-                    $rawPass = (string)($row['newPassword'] ?? $row['pin'] ?? '');
-                    $hash = $rawPass !== '' ? password_hash($rawPass, PASSWORD_BCRYPT) : '';
-                    $stmt->execute([
-                        ':store_id' => $storeId,
-                        ':id' => (string)$row['id'],
-                        ':name' => (string)($row['name'] ?? ''),
-                        ':role' => ($row['role'] ?? 'cashier') === 'admin' ? 'admin' : 'cashier',
-                        ':password_hash' => $hash,
-                        ':is_active' => !empty($row['isActive']) ? 1 : 0,
-                        ':created_at' => (string)($row['createdAt'] ?? gmdate('c')),
-                        ':server_updated_at' => $nowMs,
-                    ]);
-                    $upserted++;
-                }
                 continue;
             }
 
@@ -157,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'push') {
                 $jsTable = $tomb['table'] ?? '';
                 $id = $tomb['id'] ?? '';
                 if (!$jsTable || $id === '' || !isset($specs[$jsTable])) continue;
-                if ($jsTable === 'users' && $auth['role'] !== 'admin') continue;
+                if ($jsTable === 'users') continue;
 
                 $spec = $specs[$jsTable];
                 $sqlTable = $spec['sql'];

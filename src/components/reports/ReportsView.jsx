@@ -502,11 +502,11 @@ export default function ReportsView() {
   return (
     <div className="flex h-full flex-col gap-3">
       {/* Report Tabs & Export Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-xs">
+        <div className="flex w-full sm:w-auto items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
           <button
             onClick={() => setReportTab('sales')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
               reportTab === 'sales' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
             }`}
           >
@@ -514,7 +514,7 @@ export default function ReportsView() {
           </button>
           <button
             onClick={handleOpenProfitTab}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
               reportTab === 'profit' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
             }`}
           >
@@ -523,7 +523,7 @@ export default function ReportsView() {
           </button>
           <button
             onClick={() => setReportTab('dead')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
               reportTab === 'dead' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
             }`}
           >
@@ -531,7 +531,7 @@ export default function ReportsView() {
           </button>
           <button
             onClick={() => setReportTab('low')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
               reportTab === 'low' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
             }`}
           >
@@ -539,7 +539,7 @@ export default function ReportsView() {
           </button>
           <button
             onClick={() => setReportTab('gst')}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
+            className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold ${
               reportTab === 'gst' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'
             }`}
           >
@@ -547,16 +547,16 @@ export default function ReportsView() {
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full sm:w-auto items-center gap-2">
           <button
             onClick={handleExportCurrentCsv}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
           >
             <Download className="h-4 w-4" /> Export CSV
           </button>
           <button
             onClick={handleExportPdf}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
           >
             <FileText className="h-4 w-4" /> Export PDF
           </button>
@@ -565,9 +565,9 @@ export default function ReportsView() {
 
       {/* Period Filter Bar for Sales, Profit & GST Reports */}
       {showDateFilter && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Calendar className="h-4 w-4 text-indigo-600 mr-1" />
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs">
+          <div className="flex w-full lg:w-auto items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            <Calendar className="h-4 w-4 text-indigo-600 mr-1 shrink-0" />
             {[
               { id: 'all', label: 'All Time' },
               { id: 'today', label: 'Today' },
@@ -582,7 +582,7 @@ export default function ReportsView() {
               <button
                 key={opt.id}
                 onClick={() => setDatePreset(opt.id)}
-                className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 font-semibold transition ${
                   datePreset === opt.id
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -670,7 +670,7 @@ export default function ReportsView() {
       {/* Report Table */}
       <div className="flex-1 overflow-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
         {reportTab === 'sales' && (
-          <table className="w-full text-left text-xs">
+          <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
               <tr>
                 <th className="px-4 py-3">Period</th>
@@ -726,7 +726,7 @@ export default function ReportsView() {
         )}
 
         {reportTab === 'profit' && (
-          <table className="w-full text-left text-xs">
+          <table className="w-full min-w-[560px] text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
               <tr>
                 <th className="px-4 py-3">Item / Variant</th>
@@ -873,7 +873,7 @@ export default function ReportsView() {
         )}
 
         {reportTab === 'gst' && (
-          <table className="w-full text-left text-xs">
+          <table className="w-full min-w-[480px] text-left text-xs">
             <thead className="sticky top-0 bg-slate-50 font-semibold uppercase text-slate-500 border-b border-slate-200">
               <tr>
                 <th className="px-4 py-3">GST Slab</th>
